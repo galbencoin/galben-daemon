@@ -1,0 +1,184 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"galben.org/daemon/internal/mineripc"
+	"galben.org/node"
+)
+
+const payoutAddress = "glb1AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vBxFQFQ"
+
+func TestMiningFlags(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "not-created")
+	valid := []string{"--mining", "--miner-path", "./worker", "--mining-address", payoutAddress, "--mining-refresh-seconds", "3", "--miner-backend=cpu", "--miner-threads=2"}
+	var out, stderr bytes.Buffer
+	args := append([]string{"--print-config", "--data-dir", dir}, valid...)
+	if code := Run(context.Background(), args, &out, &stderr); code != ExitSuccess {
+		t.Fatal(code, stderr.String())
+	}
+	var cfg effectiveConfig
+	if err := json.Unmarshal(out.Bytes(), &cfg); err != nil || !cfg.Services.Mining || cfg.MinerPath != "./worker" ||
+		cfg.MinerBackend != "cpu" || cfg.MinerThreads != 2 || cfg.MiningAddress != payoutAddress || cfg.Config.MiningRefreshSeconds != 3 || cfg.MiningAllowOffline {
+		t.Fatal(cfg, err)
+	}
+	out.Reset()
+	stderr.Reset()
+	gpu := append(append([]string{}, args...), "--miner-backend=gpu", "--miner-device=0")
+	if code := Run(context.Background(), gpu, &out, &stderr); code != ExitSuccess {
+		t.Fatal(code, stderr.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &cfg); err != nil || cfg.MinerBackend != "gpu" || cfg.MinerDevice != "0" {
+		t.Fatal(cfg, err)
+	}
+	for _, options := range [][]string{
+		{"--miner-path=private-marker"},
+		{"--miner-backend=cpu"},
+		{"--miner-threads=0"},
+		append(append([]string{}, valid...), "--miner-backend=unknown"),
+		append(append([]string{}, valid...), "--miner-device=0"),
+		append(append([]string{}, valid...), "--miner-backend=gpu", "--miner-device=-1"),
+		append(append([]string{}, valid...), "--miner-backend=gpu", "--miner-device=4294967296"),
+		append(append([]string{}, valid...), "--miner-backend=gpu", "--miner-device="),
+		{"--miner-device=0"},
+		append(append([]string{}, valid...), "--miner-threads=257"),
+		{"--mining", "--mining-address=private-marker", "--miner-path=worker"},
+		{"--mining", "--mining-address=" + payoutAddress},
+		{"--mining", "--miner-path=worker"},
+		append(append([]string{}, valid...), "--node=false"),
+		append(append([]string{}, valid...), "--mining-allow-offline"),
+		append(append([]string{}, valid...), "--mining-refresh-seconds=0"),
+	} {
+		out.Reset()
+		stderr.Reset()
+		if code := Run(context.Background(), append([]string{"--data-dir", dir, "--print-config"}, options...), &out, &stderr); code != ExitUsage ||
+			out.Len() != 0 || strings.Contains(stderr.String(), "private-marker") {
+			t.Fatal(code, options, out.String(), stderr.String())
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("informational validation created data", err)
+	}
+}
+
+type coordinatorFixture struct {
+	ready, stale    bool
+	jobs, completed int
+}
+
+func (s *coordinatorFixture) Ready() bool { return s.ready }
+func (s *coordinatorFixture) Build() (miningJob, error) {
+	s.jobs++
+	s.stale = false
+	return &coordinatorJob{s}, nil
+}
+
+type coordinatorJob struct{ source *coordinatorFixture }
+
+func (j *coordinatorJob) Challenge() [2925]byte { return [2925]byte{} }
+func (j *coordinatorJob) Refresh() bool         { return j.source.stale }
+func (j *coordinatorJob) Complete([16]byte) node.MiningResult {
+	j.source.completed++
+	return node.MiningResult{Status: node.MiningPendingActivation}
+}
+
+type scriptedMiner struct {
+	id               uint64
+	cancelled        []uint64
+	shutdown, closed bool
+	next             func(*scriptedMiner) (mineripc.Event, error)
+	onCancel         func()
+}
+
+func (w *scriptedMiner) NewJob(id uint64, _ [2925]byte) error {
+	w.id = id
+	return nil
+}
+func (w *scriptedMiner) Cancel(id uint64) error {
+	w.cancelled = append(w.cancelled, id)
+	if w.onCancel != nil {
+		w.onCancel()
+	}
+	return nil
+}
+func (w *scriptedMiner) Next() (mineripc.Event, error) { return w.next(w) }
+func (w *scriptedMiner) Shutdown() error               { w.shutdown = true; return nil }
+func (w *scriptedMiner) Close()                        { w.closed = true }
+
+func TestMiningCoordinatorCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &coordinatorFixture{ready: true}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w := &scriptedMiner{}
+	var duplicate bool
+	w.onCancel = func() { s.ready = true }
+	w.next = func(w *scriptedMiner) (mineripc.Event, error) {
+		switch w.id {
+		case 1:
+			s.stale = true
+		case 2:
+			s.ready = false
+		case 3:
+			if !duplicate {
+				duplicate = true
+				return mineripc.Event{JobID: 1, Nonce: &[16]byte{}}, nil
+			}
+			return mineripc.Event{JobID: 3, Nonce: &[16]byte{}}, nil
+		case 4:
+			cancel()
+		default:
+			return mineripc.Event{}, errors.New("unexpected job")
+		}
+		return mineripc.Event{JobID: w.id}, nil
+	}
+	if err := coordinateMining(ctx, s, func(context.Context) (miningWorker, error) { return w, nil }, log, time.Millisecond, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if s.completed != 1 || s.jobs != 4 || len(w.cancelled) != 3 || w.cancelled[0] != 1 || w.cancelled[1] != 2 ||
+		w.cancelled[2] != 4 || !w.shutdown || !w.closed {
+		t.Fatal(s, w.cancelled, w.shutdown, w.closed)
+	}
+}
+
+func TestMiningRestartLimit(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := &coordinatorFixture{ready: true}
+	var workers []*scriptedMiner
+	err := coordinateMining(t.Context(), s, func(context.Context) (miningWorker, error) {
+		w := &scriptedMiner{next: func(*scriptedMiner) (mineripc.Event, error) { return mineripc.Event{}, io.ErrUnexpectedEOF }}
+		workers = append(workers, w)
+		return w, nil
+	}, log, time.Millisecond, time.Millisecond)
+	if err == nil || len(workers) != miningAttempts || s.completed != 0 {
+		t.Fatal(err, len(workers), s.completed)
+	}
+	for _, w := range workers {
+		if !w.closed || w.id != 1 {
+			t.Fatal("worker not reaped or job IDs not reset")
+		}
+	}
+}
+
+func TestMiningDeviceUnavailable(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	count := 0
+	err := coordinateMining(t.Context(), &coordinatorFixture{ready: true}, func(context.Context) (miningWorker, error) {
+		count++
+		return nil, mineripc.WorkerError(2)
+	}, log, time.Millisecond, time.Millisecond)
+	if !errors.Is(err, mineripc.WorkerError(2)) || count != 1 || !strings.Contains(logs.String(), "backend or device unavailable") {
+		t.Fatal(err, count, logs.String())
+	}
+}

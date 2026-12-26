@@ -1,0 +1,164 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"galben.org/node"
+	"galben.org/wallet"
+)
+
+const maxWalletRecovery = 4096
+
+var errWalletFileConflict = errors.New("wallet, lock, password and recovery files must be distinct")
+
+// Provisioning requires new destinations. The wallet package also commits
+// with a no-replace link, so concurrent creation cannot overwrite a wallet.
+func newWalletDestination(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	info, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return wallet.ErrInvalid
+	}
+	return nil
+}
+
+func checkWalletProvisioning(m modeOptions) error {
+	if runtime.GOOS == "windows" {
+		return errWalletPlatform
+	}
+	if m.walletAction != "create" && m.walletAction != "restore" {
+		return wallet.ErrInvalid
+	}
+	// Resolve aliases through existing parent directories; the operator
+	// is responsible for keeping these directories under their control.
+	paths := []string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile, m.walletRecoveryFile}
+	names := make(map[string]bool)
+	var files []os.FileInfo
+	for _, path := range paths {
+		if path == "" {
+			return wallet.ErrInvalid
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err != nil {
+			return err
+		}
+		name := filepath.Join(dir, filepath.Base(abs))
+		if names[name] {
+			return errWalletFileConflict
+		}
+		names[name] = true
+		info, err := os.Lstat(path)
+		if err == nil {
+			for _, previous := range files {
+				if os.SameFile(info, previous) {
+					return errWalletFileConflict
+				}
+			}
+			files = append(files, info)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := newWalletDestination(m.walletFile); err != nil {
+		return err
+	}
+	// Do not open an existing symlink or non-regular lock file.
+	if _, err := privateWalletFile(m.walletFile + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := privateWalletFile(m.walletPasswordFile); err != nil {
+		return err
+	}
+	if m.walletAction == "create" {
+		return newWalletDestination(m.walletRecoveryFile)
+	}
+	_, err := privateWalletFile(m.walletRecoveryFile)
+	return err
+}
+
+// Save the recovery phrase before committing the encrypted wallet. Publish
+// it atomically without replacement, and synchronize it and its directory.
+// If publication succeeds but a subsequent step fails, retain the phrase.
+func saveWalletRecovery(path, phrase string) (bool, error) {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".galbend-recovery-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(phrase); err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return false, err
+	}
+	if closeErr != nil {
+		return false, closeErr
+	}
+	if err := os.Link(f.Name(), path); err != nil {
+		return false, err
+	}
+	parent, err := os.Open(dir)
+	if err != nil {
+		return true, err
+	}
+	defer parent.Close()
+	return true, parent.Sync()
+}
+
+func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, error) {
+	if err := checkWalletProvisioning(m); err != nil {
+		return nil, false, err
+	}
+	backend, err := n.WalletBackend()
+	if err != nil {
+		return nil, false, err
+	}
+	tip, err := backend.Tip()
+	if err != nil {
+		return nil, false, err
+	}
+	password, err := readWalletPassword(m.walletPasswordFile, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer clear(password)
+	cfg := wallet.Config{Network: tip.Network, Backend: backend}
+	if m.walletAction == "create" {
+		cfg.CreationHeight = tip.Height
+		phrase, err := wallet.GenerateMnemonic()
+		if err != nil {
+			return nil, false, err
+		}
+		saved, err := saveWalletRecovery(m.walletRecoveryFile, phrase)
+		if err != nil {
+			return nil, saved, err
+		}
+		w, err := wallet.Restore(m.walletFile, password, cfg, phrase)
+		return w, saved, err
+	}
+	// Restoring unknown historical keys must not claim a new creation
+	// height. Index zero is recovered; discovery is a separate operation.
+	recovery, err := readWalletInput(m.walletRecoveryFile, nil, maxWalletRecovery)
+	if err != nil {
+		return nil, false, err
+	}
+	defer clear(recovery)
+	w, err := wallet.Restore(m.walletFile, password, cfg, string(recovery))
+	return w, false, err
+}

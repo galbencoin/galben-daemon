@@ -8,8 +8,12 @@ import (
 	"sync"
 )
 
+const levelTrace = slog.LevelDebug - 4
+
 func Level(value string) (slog.Level, error) {
 	switch value {
+	case "trace":
+		return levelTrace, nil
 	case "debug":
 		return slog.LevelDebug, nil
 	case "info":
@@ -19,7 +23,7 @@ func Level(value string) (slog.Level, error) {
 	case "error":
 		return slog.LevelError, nil
 	default:
-		return slog.LevelWarn, errors.New("log-level must be error, warn, info or debug")
+		return slog.LevelWarn, errors.New("log-level must be error, warn, info, debug or trace")
 	}
 }
 
@@ -38,6 +42,9 @@ func Validate(level, format string) error {
 func New(w io.Writer, level, format string) *slog.Logger {
 	l, _ := Level(level)
 	opts := &slog.HandlerOptions{Level: l, ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.LevelKey && a.Value.Any() == levelTrace {
+			return slog.String(slog.LevelKey, "TRACE")
+		}
 		if a.Key == slog.TimeKey {
 			return slog.Time(a.Key, a.Value.Time().UTC())
 		}

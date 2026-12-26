@@ -61,6 +61,9 @@ func Dependencies(logger *slog.Logger, level string) func() {
 	dependencyMu.Lock()
 	previous := golog.GetConfig()
 	previousDefault := slog.Default()
+	if level == "trace" {
+		level = "debug"
+	}
 	l, _ := golog.Parse(level)
 	golog.SetupLogging(golog.Config{Level: l})
 	core := &dependencyCore{logger: logger.With("component", "p2p-dependency"), level: zapcore.Level(l)}

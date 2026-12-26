@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
 
 	"galben.org/daemon/internal/logging"
 	"galben.org/node"
+	"galben.org/wallet"
 )
 
 const (
@@ -22,10 +25,25 @@ const (
 )
 
 type effectiveConfig struct {
-	Network             string
-	ProtocolVersion     int
-	Config              node.Config
-	LogLevel, LogFormat string
+	Services                 services
+	Network                  string
+	ProtocolVersion          int
+	Config                   node.Config
+	P2PBootstrap             []string
+	P2PMDNS                  bool
+	WalletFile               string
+	WalletPasswordFileSet    bool
+	WalletAction             string
+	WalletRecoveryFileSet    bool
+	MinerPath, MiningAddress string
+	MinerBackend             string
+	MinerDevice              string
+	MinerThreads             uint64
+	MiningAllowOffline       bool
+	LogLevel, LogFormat      string
+	TestnetConsensus         *node.TestnetConsensus `json:",omitempty"`
+	TestnetRules             *node.TestnetRules     `json:",omitempty"`
+	logging.Options
 }
 
 func buildVersion() string {
@@ -48,13 +66,37 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		message := "Invalid arguments or configuration; see --help"
 		if logErr := logging.Validate(a.logLevel, a.logFormat); logErr != nil {
 			message = logErr.Error()
+		} else if logErr := a.logs.Validate(); logErr != nil {
+			message = logErr.Error()
+		} else if issue, ok := err.(modeError); ok {
+			message = issue.Error()
+		} else if a.config.P2P.LocalOnly && node.CompiledNetwork() != "testnet" {
+			message = "Local-only P2P is available only in testnet"
+		} else if err.Error() == "invalid configuration: local-only P2P requires a loopback listen address" ||
+			err.Error() == "invalid configuration: P2P listen address must be an unscoped IPv4 or IPv6 literal" {
+			message = err.Error()
+		} else {
+			switch err.Error() {
+			case "invalid minimum block interval", "invalid ASR window", "invalid stake activation height",
+				"invalid stake lock duration", "invalid block reconstruction timeout", "invalid maximum block size",
+				"invalid maximum transactions per block", "invalid maximum recipients per transaction",
+				"invalid difficulty parameters",
+				"P2P mDNS is available only in testnet",
+				"P2P mDNS is incompatible with local-only mode",
+				"P2P mDNS requires a non-loopback listen address",
+				"explicit P2P bootstrap is available only in testnet",
+				"P2P bootstrap requires a transport multiaddress and peer ID",
+				"local-only P2P bootstrap requires a literal loopback address",
+				"invalid P2P bootstrap TCP or QUIC endpoint",
+				"invalid P2P bootstrap peer ID",
+				"P2P bootstrap exceeds the known peer limit":
+				message = err.Error()
+			}
 		}
 		logging.New(stderr, "error", a.logFormat).With("component", "daemon").Error(message)
 		return ExitUsage
 	}
-	logger, closeLogs := logging.Stream(stderr, a.logLevel, a.logFormat)
-	defer closeLogs()
-	log := logger.With("component", "daemon")
+	diagnostic := logging.New(stderr, "error", a.logFormat).With("component", "daemon")
 	switch {
 	case a.help:
 		flags.SetOutput(stdout)
@@ -62,43 +104,159 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitSuccess
 	case a.version:
 		if _, err := fmt.Fprintf(stdout, "galbend %s network=%s protocol=%d\n", buildVersion(), node.CompiledNetwork(), node.ProtocolVersion); err != nil {
-			log.Error("Write version failed")
+			diagnostic.Error("Write version failed")
 			return ExitOperational
 		}
 		return ExitSuccess
 	case a.printConfig:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(effectiveConfig{Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, LogLevel: a.logLevel, LogFormat: a.logFormat}); err != nil {
-			log.Error("Write configuration failed")
+		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
+			diagnostic.Error("Write configuration failed")
 			return ExitOperational
 		}
 		return ExitSuccess
 	}
 	if ctx.Err() != nil {
+		if a.modes.Wallet && a.modes.walletAction != "open" {
+			diagnostic.Error("Wallet provisioning cancelled")
+			return ExitOperational
+		}
 		return ExitSuccess
 	}
+	if a.modes.Wallet && walletLogConflict(a.modes, a.logs.LogFile) {
+		diagnostic.Error("Wallet, password and recovery files must not be log files or log archives")
+		return ExitUsage
+	}
+	if a.modes.Wallet && a.modes.walletAction != "open" {
+		if err := checkWalletProvisioning(a.modes); err != nil {
+			diagnostic.Error("Invalid wallet provisioning files", "reason", walletReason(err))
+			return ExitOperational
+		}
+	}
+	logger, closeLogs, err := logging.Open(stderr, a.logLevel, a.logFormat, a.logs)
+	if err != nil {
+		diagnostic.Error("Open log file failed", "reason", logging.FileReason(err))
+		return ExitOperational
+	}
+	defer closeLogs()
 	restore := logging.Dependencies(logger, a.logLevel)
 	defer restore()
+	if a.modes.Node {
+		return runNode(ctx, a, logger)
+	}
+	return ExitUsage
+}
+
+func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
+	log := logger.With("component", "daemon")
 	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
-	n, err := node.OpenWithLogger(ctx, a.config, nil, logger)
+	if a.consensus != nil {
+		log.Info("Testnet consensus", "base_difficulty", a.consensus.BaseDifficulty, "difficulty_growth_interval", a.consensus.DifficultyGrowthInterval)
+	}
+	if a.rules != nil {
+		log.Info("Testnet rules", "rules", *a.rules)
+	}
+	// Wallet ownership requires closing it before the node ledger. Propagate
+	// cancellation while opening the node, then let this owner close both.
+	nodeCtx := ctx
+	var stopStartup func() bool
+	if a.modes.Wallet {
+		var cancel context.CancelFunc
+		nodeCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		stopStartup = context.AfterFunc(ctx, cancel)
+		defer stopStartup()
+	}
+	n, err := node.OpenWithRules(nodeCtx, a.config, nil, logger, a.bootstrap, a.mdns, a.consensus, a.rules)
+	if stopStartup != nil {
+		stopStartup()
+	}
 	if err != nil {
-		if ctx.Err() != nil && onlyCancellation(err, ctx.Err()) {
+		if ctx.Err() != nil && onlyCancellation(err, nodeCtx.Err()) {
+			if a.modes.Wallet && a.modes.walletAction != "open" {
+				log.Error("Wallet provisioning cancelled")
+				return ExitOperational
+			}
 			return ExitSuccess
 		}
 		log.Error("Open node failed", "reason", startupReason(err))
 		return ExitOperational
 	}
 	d := n.Diagnostics()
-	log.Info("Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State)
-	<-ctx.Done()
+	startup := log
+	if a.config.P2P.LocalOnly {
+		startup = log.With("chain_id", d.ChainID, "genesis", d.Genesis, "tip", d.Tip)
+	}
+	startup.Info("Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State)
+	code := ExitSuccess
+	var localWallet *wallet.Wallet
+	walletCancelled := ctx.Err() != nil
+	if a.modes.Wallet && a.modes.walletAction != "open" && walletCancelled {
+		log.Error("Wallet provisioning cancelled")
+		code = ExitOperational
+	}
+	if a.modes.Wallet && !walletCancelled {
+		if a.modes.walletAction == "open" {
+			localWallet, err = openLocalWallet(n, a.modes)
+		} else {
+			var recoverySaved bool
+			localWallet, recoverySaved, err = provisionLocalWallet(n, a.modes)
+			if recoverySaved {
+				logger.With("component", "wallet").Info("Recovery file published")
+				if err != nil {
+					log.Error("Recovery file retained; wallet creation did not complete")
+				}
+			}
+		}
+		if err != nil {
+			if a.modes.walletAction == "open" {
+				log.Error("Open wallet failed", "reason", walletReason(err))
+			} else {
+				log.Error("Wallet provisioning failed", "reason", walletReason(err))
+			}
+			code = ExitOperational
+		} else {
+			message := "Wallet opened"
+			switch a.modes.walletAction {
+			case "create":
+				message = "Wallet created"
+			case "restore":
+				message = "Wallet restored"
+			}
+			logger.With("component", "wallet").Info(message, "mode", walletMode(localWallet.Mode()))
+		}
+	}
+	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
+		miner, err := n.OpenMining(a.modes.miningAddress, a.modes.miningAllowOffline)
+		if err != nil {
+			log.Error("Open block signer failed")
+			code = ExitOperational
+		} else if path, err := filepath.Abs(a.modes.minerPath); err != nil {
+			log.Error("Resolve miner executable failed")
+			code = ExitOperational
+		} else if err := runMining(ctx, nodeMiningSource{miner}, path, a.modes.minerBackend, a.modes.minerThreads, a.modes.minerDevice, logger.With("component", "mining")); err != nil {
+			log.Error("Mining stopped after worker failures")
+			code = ExitOperational
+		}
+	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
+		<-ctx.Done()
+	}
+	if localWallet != nil {
+		if err := localWallet.Close(); err != nil {
+			log.Error("Close wallet failed")
+			code = ExitOperational
+		} else {
+			logger.With("component", "wallet").Info("Wallet closed")
+		}
+	}
 	log.Info("Closing node")
 	if err := n.Close(); err != nil {
 		log.Error("Close node failed")
 		return ExitOperational
 	}
 	log.Info("Node closed")
-	return ExitSuccess
+	return code
 }
 
 // A cancelled startup is clean only if no independent cleanup error was joined.
@@ -138,7 +296,9 @@ func startupReason(err error) string {
 		return "node directory lock failed"
 	}
 	switch err.Error() {
-	case "mainnet genesis block hash is not configured", "invalid mainnet genesis block hash length",
+	case "P2P mDNS requires a usable multicast interface and a LAN listen address",
+		"P2P mDNS could not start multicast discovery",
+		"mainnet genesis block hash is not configured", "invalid mainnet genesis block hash length",
 		"mainnet startup requires an approved genesis and calibrated difficulty":
 		return err.Error()
 	}

@@ -10,13 +10,19 @@ import (
 )
 
 type arguments struct {
+	modes                      modeOptions
 	config                     node.Config
+	bootstrap                  []string
+	mdns                       bool
+	consensus                  *node.TestnetConsensus
+	rules                      *node.TestnetRules
 	logLevel, logFormat        string
+	logs                       logging.Options
 	help, version, printConfig bool
 }
 
 func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *flag.FlagSet, error) {
-	a := arguments{config: defaults, logLevel: "warn", logFormat: "text"}
+	a := arguments{config: defaults, logLevel: "warn", logFormat: "text", logs: logging.Options{LogMaxSizeMiB: 100, LogMaxFiles: 5}}
 	f := flag.NewFlagSet("galbend", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	defer f.SetOutput(stderr)
@@ -24,13 +30,22 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 		fmt.Fprintf(f.Output(), "Usage: galbend [options]\n\nCompiled network: %s; protocol: %d\n\nOptions:\n", node.CompiledNetwork(), node.ProtocolVersion)
 		f.PrintDefaults()
 	}
+	a.modes.register(f)
 	f.BoolVar(&a.help, "help", false, "Show command-line help")
 	f.BoolVar(&a.help, "h", false, "Show command-line help")
 	f.BoolVar(&a.version, "version", false, "Show build, network and protocol version")
 	f.BoolVar(&a.printConfig, "print-config", false, "Print effective configuration as JSON without starting the node")
 
-	f.StringVar(&a.logLevel, "log-level", a.logLevel, "Diagnostic level: error, warn, info or debug")
+	f.StringVar(&a.logLevel, "log-level", a.logLevel, "Diagnostic level: error, warn, info, debug or trace")
 	f.StringVar(&a.logFormat, "log-format", a.logFormat, "Diagnostic format: text or json")
+	f.StringVar(&a.logs.LogComponents, "log-components", "", "Comma-separated components: daemon,p2p,discovery,sync,storage,gossip,p2p-dependency,mining,wallet (empty selects all)")
+	f.StringVar(&a.logs.LogFile, "log-file", "", "Also write diagnostics to this file (disabled by default)")
+	f.Int64Var(&a.logs.LogMaxSizeMiB, "log-max-size-mib", a.logs.LogMaxSizeMiB, "Maximum log file size in MiB")
+	f.IntVar(&a.logs.LogMaxFiles, "log-max-files", a.logs.LogMaxFiles, "Maximum log files including the active file")
+
+	if err := registerConsensus(f, &a); err != nil {
+		return a, f, err
+	}
 
 	c := &a.config
 	f.StringVar(&c.DataDir, "data-dir", c.DataDir, "Base data directory")
@@ -39,6 +54,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	f.Uint64Var(&c.DBCacheMiB, "db-cache-mib", c.DBCacheMiB, "Database cache in MiB")
 	f.BoolVar(&c.TxIndex, "tx-index", c.TxIndex, "Enable transaction index")
 	f.BoolVar(&c.AddressIndex, "address-index", c.AddressIndex, "Enable address index")
+	f.Uint64Var(&c.MiningRefreshSeconds, "mining-refresh-seconds", c.MiningRefreshSeconds, "Minimum interval for mining candidate refresh on mempool updates")
 	f.Uint64Var(&c.MempoolMiB, "mempool-mib", c.MempoolMiB, "Mempool memory budget in MiB")
 	f.IntVar(&c.Validation.MaxConcurrentBlockValidations, "max-concurrent-validations", c.Validation.MaxConcurrentBlockValidations, "Concurrent block validations")
 	f.IntVar(&c.Validation.MaxPendingBlocks, "max-pending-blocks", c.Validation.MaxPendingBlocks, "Pending blocks")
@@ -46,6 +62,13 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	f.IntVar(&c.Validation.SignatureWorkers, "signature-workers", c.Validation.SignatureWorkers, "Signature workers (0 selects automatically)")
 
 	p := &c.P2P
+	f.StringVar(&p.ListenAddress, "p2p-listen-address", p.ListenAddress, "IPv4 or IPv6 listen address (empty selects both families)")
+	f.BoolVar(&p.LocalOnly, "p2p-local-only", p.LocalOnly, "Restrict listening and peer connections to loopback (testnet only)")
+	f.BoolVar(&a.mdns, "p2p-mdns", false, "Enable LAN multicast DNS discovery (testnet only, incompatible with local-only)")
+	f.Func("p2p-bootstrap", "Seed multiaddress with peer ID (repeatable, testnet only)", func(value string) error {
+		a.bootstrap = append(a.bootstrap, value)
+		return nil
+	})
 	f.IntVar(&p.Port, "p2p-port", p.Port, "P2P TCP and UDP port")
 	f.IntVar(&p.MemoryMiB, "p2p-memory-mib", p.MemoryMiB, "P2P transfer and reconstruction memory in MiB")
 	f.IntVar(&p.UploadMiBPerSecond, "p2p-upload-mib-per-second", p.UploadMiBPerSecond, "Upload limit in MiB/s (0 disables the limit)")
@@ -80,11 +103,35 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	if a.help && (a.version || a.printConfig) || a.version && a.printConfig {
 		return a, f, fmt.Errorf("help, version and print-config are mutually exclusive")
 	}
+	if err := a.modes.validate(f); err != nil {
+		return a, f, err
+	}
+	if a.modes.miningAllowOffline && (node.CompiledNetwork() != "testnet" || !a.config.P2P.LocalOnly) {
+		return a, f, modeError("Offline genesis mining requires isolated testnet")
+	}
 	if err := a.config.Validate(); err != nil {
 		return a, f, fmt.Errorf("invalid configuration: %w", err)
+	}
+	seeds, err := node.NormalizeBootstrap(a.config.P2P, a.bootstrap)
+	if err != nil {
+		return a, f, err
+	}
+	a.bootstrap = seeds
+	if err := node.ValidateMDNS(a.config.P2P, a.mdns); err != nil {
+		return a, f, err
 	}
 	if err := logging.Validate(a.logLevel, a.logFormat); err != nil {
 		return a, f, err
 	}
-	return a, f, nil
+	if a.consensus != nil {
+		if err := a.consensus.Validate(); err != nil {
+			return a, f, err
+		}
+	}
+	if a.rules != nil {
+		if err := a.rules.Validate(); err != nil {
+			return a, f, err
+		}
+	}
+	return a, f, a.logs.Validate()
 }

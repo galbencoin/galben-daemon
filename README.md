@@ -45,14 +45,217 @@ Boolean options accept `--name` or `--name=false`. The configuration command
 prints JSON containing the compiled network, protocol version and public
 node settings, with no key or credential data.
 
-Diagnostics use stderr, with `--log-level warn` and `--log-format text`
-by default. Levels are `error`, `warn`, `info` and `debug`; formats are
-`text` and `json`. JSON emits one object per line with UTC timestamps and
-a component. Use `--log-level info` for startup, identity, listen addresses,
-height, state, accepted peers and shutdown; debug adds disconnect and retry
-diagnostics. Dependency payloads and arbitrary errors are not exported to
-avoid leaking credentials or local data. Effective configuration includes
-both logging options.
+### Service selection
+
+The runnable combinations are the full node, with optional mining and an
+existing local wallet. The following command makes all four defaults
+explicit:
+
+```sh
+./galbend-testnet --node=true --wallet=false --mining=false --rpc=false
+```
+
+Check the `Services` object in `--print-config` for the effective switches.
+RPC, offline wallets and remote wallets remain unavailable.
+Requesting an unavailable service returns exit code 2 before opening the
+log file, data directory or network. The daemon never falls back to running
+a node after rejecting a requested mode.
+
+At least one service is required. Node settings require an active node,
+including P2P, storage, validation and experimental consensus options.
+Mining requires a local node to supply jobs. Mining options require
+`--mining`. The wallet options `--offline` and `--remote-node` require
+`--wallet` and are mutually exclusive. Both modes require `--node=false`.
+These checks validate requests before starting any services. An existing
+local wallet requires `--wallet-file` and `--wallet-password-file`, which
+are rejected without `--wallet`. The daemon does not yet connect to a
+remote wallet endpoint or listen for RPC.
+
+### Open and close a local wallet
+
+On a POSIX system, use an existing encrypted wallet and a private,
+regular password file containing exactly the password bytes (1–4096 bytes,
+including any newline). Both files must have no group or other permission
+bits, for example mode 0600; keep their directories under your control.
+Do not pass a password on the command line or in an environment variable.
+Create the password file using a trusted secret-management workflow, not
+a shell command containing the password.
+
+```sh
+./galbend-testnet --wallet --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password --log-level info
+```
+
+The password is read once, cleared from the daemon's input buffer and is
+never written to logs or printed in configuration. The password file is
+not modified or removed; the operator is responsible for protecting and
+disposing of it. Symlinks, directories, publicly accessible files and
+oversized password files are rejected. Windows wallet operations are disabled
+until ACL verification is supported; other node modes are unaffected.
+Keep the wallet, password file and their lock outside the daemon log and
+its reserved archive namespace; conflicting paths are rejected.
+
+The wallet uses a public adapter to the node's existing ledger, not a
+second database. The active ChainID and genesis must match the encrypted
+wallet metadata. Regular wallets open locked and watch-only wallets open
+watch-only; no seed is unlocked by opening. The wallet is held exclusively
+until shutdown, and closed before the node ledger. Failure to open the
+wallet stops the node and returns exit code 1. `--print-config` performs
+no file reads and reports the wallet path and whether a password file is
+configured, not its path or contents. Mining, if enabled, still uses its separate block signer. The default
+wallet action is `open`, which holds the wallet until shutdown.
+
+### Create or restore a local wallet
+
+Both operations use the running local node's actual ChainID and genesis.
+They are one-shot actions: the daemon starts the local node, provisions
+the wallet in locked mode, closes the wallet and node, then exits. They
+are not offline operations and cannot be combined with mining.
+
+Create a wallet at a new path and a new private recovery file:
+
+```sh
+./galbend-testnet --wallet --wallet-action create \
+  --wallet-file /private/new.wallet \
+  --wallet-password-file /private/wallet-password \
+  --wallet-recovery-file /private/new.recovery --log-level info
+```
+
+The 24-word BIP39 recovery phrase is generated using the wallet library.
+It is written to a new 0600 file using no-replace publication, synced
+before the encrypted wallet is created. Neither the phrase nor the
+password is printed or logged. Keep the file under your exclusive
+control and make an offline backup. If the recovery file has already
+been published but wallet creation fails, it is retained; use it for a
+subsequent restore rather than blindly retrying creation. A crash can
+leave a private temporary recovery file in the destination directory.
+Never reuse an existing wallet or recovery output path.
+
+Restore to a new wallet path using an existing private recovery file:
+
+```sh
+./galbend-testnet --wallet --wallet-action restore \
+  --wallet-file /private/restored.wallet \
+  --wallet-password-file /private/restored-password \
+  --wallet-recovery-file /private/new.recovery --log-level info
+```
+
+The recovery input is a private regular file, at most 4096 bytes,
+containing the 24 words separated by whitespace. Use the same compiled
+network as the original wallet: a mnemonic does not carry network
+metadata, and the derivation is network-specific. The new wallet
+contains only index zero; additional address discovery, labels, grants,
+pending transactions and historical records are not restored by this
+action. New wallets record the current tip height; restored wallets use
+creation height zero. The password file and recovery file must be
+distinct from the wallet, its lock and each other. The existing
+permission checks and log/rotation conflict protections apply to all
+these files. The recovery input is never modified. Go cannot guarantee
+erasure of immutable strings and library copies.
+
+`--print-config` reports the selected wallet action and whether a
+recovery file was configured without reading it or printing its path.
+To run the newly created or restored wallet later, use the default
+`open` action without a recovery file.
+
+The [local miner protocol](MINER-PROTOCOL.md) defines the binary interface
+for the Rust CPU/OpenCL worker. Tests exercise both simulated and real child
+processes. Set `GALBEN_TEST_MINER_PATH` to the absolute release executable
+path to enable the Rust interoperability and network tests.
+
+Dedicated discovery belongs to the separate bootstrap project. The daemon
+rejects `--bootstrap-only`. Use `--p2p-bootstrap` to supply a seed to a
+regular testnet node.
+
+### Experimental testnet difficulty
+
+Only testnet builds register `--test-base-difficulty` (default 1000, minimum
+2) and `--test-difficulty-growth-interval` (default 105120 blocks, minimum
+1). Both take unsigned 64-bit integers. Omit either flag to keep its
+compiled default. Check `TestnetConsensus` in `--print-config` or the
+`Testnet consensus` startup event at info level.
+
+Use the same values on every peer and repeat them on restart. Choose
+fresh data directories for each experiment and keep earlier directories
+intact. The genesis, ChainID and network identity stay unchanged. Peers
+using different rules can connect and disagree about block validity.
+The daemon does not negotiate or persist these settings.
+
+For example, run the following in separate terminals. Replace PEER_ID_A
+with the first process's PeerID.
+
+```sh
+./galbend-testnet --data-dir ./experiment-a --p2p-port 28444 --p2p-local-only --log-level info --test-base-difficulty 2 --test-difficulty-growth-interval 1
+./galbend-testnet --data-dir ./experiment-b --p2p-port 28445 --p2p-local-only --log-level info --test-base-difficulty 2 --test-difficulty-growth-interval 1 --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/PEER_ID_A
+```
+
+### Experimental testnet block rules
+
+Use the following flags only in testnet builds. Omitted values keep their
+compiled defaults. Inspect `TestnetRules` with `--print-config` before
+starting the peers.
+
+| Flag | Default | Accepted values |
+|---|---:|---|
+| `--test-minimum-block-interval` | 10 | 1 to 9223372036854775807 seconds |
+| `--test-asr-window` | 1000 | 1 to 1000 ancestors |
+| `--test-stake-activation-height` | 11 | First height requiring stake, at least 2 |
+| `--test-stake-lock-blocks` | 1 | At least 1 block |
+| `--test-block-reconstruction-timeout-seconds` | 30 | 1 to 9223372036 seconds |
+| `--test-max-block-size` | 285212672 | 15017 to 285212672 bytes |
+| `--test-max-transactions-per-block` | 20000 | 3 to 20000 transactions |
+| `--test-max-recipients-per-transaction` | 100 | 2 to 100 recipients per batch |
+
+A deposit at height H is released at H plus the lock duration. The first
+release height must fit in uint64. Reward maturity stays unchanged. The
+block limits include both reward payments and any stake deposits. The
+minimum limits leave room for both payments and one deposit.
+
+The reconstruction timeout controls local provisional priority from first
+receipt. Repeated announcements do not extend it. The other seven settings
+govern ordinary block validity. Use matching rules on every peer and on
+restart. Start with fresh directories when changing rules. Peers do not
+negotiate these values or store them in the database. The genesis, ChainID,
+wire format and transport ceilings remain unchanged.
+
+### Diagnostics and rotation
+
+Diagnostics go to stderr. Defaults are `--log-level warn`, `--log-format text`,
+all components and no log file. Use `--log-format json` for one object per
+line with a UTC timestamp and component. Levels in increasing detail are
+`error`, `warn`, `info`, `debug` and `trace`. Info covers startup, identity,
+listeners, height, state transitions, accepted peers and shutdown. Debug
+adds disconnects and retries. Trace also reports each peer's first accepted
+chain announcement and changes to its height, earliest available height
+or tip. Dependency logs stay at debug or above and omit raw payloads.
+
+`--log-components` accepts a comma-separated list of exact names without
+spaces. Available names are `daemon`, `p2p`, `discovery`, `sync`, `storage`,
+`gossip`, `p2p-dependency`, `mining` and `wallet`. An empty list selects all. State transitions,
+chain tip changes, sync retries and peer announcements use `sync`. Daemon
+errors remain visible even if the filter excludes `daemon`.
+
+```sh
+./galbend-testnet --p2p-local-only --log-level trace --log-format json \
+  --log-components p2p,discovery,sync --log-file ./node.log \
+  --log-max-size-mib 100 --log-max-files 5
+```
+
+Use a dedicated file per process in an existing, trusted directory.
+`--log-file` appends a copy of the filtered stream. On Unix new files use
+0600 and existing files must be private regular files with one link.
+Symlinks are rejected. The default limit is 100 MiB per file and **five
+files total**, including the active file. Both limits are positive integers.
+Reserve `<path>.galbend.1` (newest archive), `.galbend.2`, etc. for rotation.
+The count is enforced on open and rotation. A count of one keeps only the
+active file. Rotation happens before writing a record that would exceed
+the size limit. Existing content is never split to meet a smaller size
+setting. A single oversized record goes only to stderr with an error.
+
+Opening a requested log file must succeed for startup to continue. A write
+or rotation failure reports an error on stderr and disables file output
+until restart. Help, version and effective configuration never open the
+file. `--print-config` includes the selected logging options.
 
 The node runs in the foreground. SIGINT and SIGTERM initiate shutdown and
 the process waits for the node to close. Exit codes:
@@ -61,9 +264,151 @@ the process waits for the node to close. Exit codes:
 - 1: operational error, such as an occupied port or incomplete mainnet.
 - 2: invalid arguments or configuration.
 
-The P2P service currently listens on the existing default interfaces.
-Local-only mode, bootstrap arguments, discovery options
-and mining (including mining refresh arguments) are not implemented here.
+By default P2P listens on IPv4 and, when available, IPv6 wildcard addresses.
+TCP and QUIC use the same configured port. Set `--p2p-listen-address` to
+one literal IPv4 or IPv6 address to require both listeners on that address.
+
+For testnet only, `--p2p-local-only` changes the default listeners to
+`127.0.0.1` and optional `::1`. An explicit listen address must then be
+loopback. The node permits only literal loopback TCP/QUIC peer endpoints,
+filters learned and stored addresses, disables DHT and external address
+discovery, and binds QUIC outgoing UDP sockets to loopback. Non-loopback and
+DNS peer addresses are not dial candidates. Saving the peer book in this
+mode retains only loopback addresses. Mainnet rejects local-only mode.
+
+Testnet accepts repeatable `--p2p-bootstrap <multiaddress>/p2p/<peer-id>`
+options. Use the PeerID and listener reported by another node at info
+level. For example (replace PEER_ID with the actual value):
+
+```sh
+./galbend-testnet --data-dir ./node-a --p2p-port 28444 --p2p-local-only --log-level info
+./galbend-testnet --data-dir ./node-b --p2p-port 28445 --p2p-local-only --log-level info --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/PEER_ID
+```
+
+For QUIC use `/ip4/127.0.0.1/udp/28444/quic-v1/p2p/PEER_ID` instead.
+Seeds are validated before startup, grouped by peer, deduplicated, retried
+with the existing backoff and remembered only after accepted status.
+Local-only allows literal loopback endpoints only; ordinary testnet also
+allows direct IP and DNS TCP/QUIC endpoints. Mainnet rejects explicit seeds.
+The effective configuration includes `P2PBootstrap`.
+
+### Two local processes (Unix testnet)
+
+Run from this module with the workspace above:
+
+```sh
+go test -tags testnet -count=1 -v -run '^TestTwoProcesses$' ./cmd/galbend
+```
+
+The test builds the executable and runs separate TCP and QUIC-v1 cases
+with fresh directories and loopback ports. In local-only mode, check the
+`Node started` fields `chain_id`, `genesis` and `tip` and the negotiated
+`transport` in `Transport connected`. Both nodes must accept the other
+PeerID and reach `Synced` at height zero. After B stops, A must report
+`Offline`. The test restarts B, then closes and reopens both nodes,
+checking identities, chain and synchronization each time. Reconnection
+may use either transport because the peer book remembers other listeners.
+This test covers initial agreement at genesis only.
+
+### Optional LAN discovery (testnet)
+
+`--p2p-mdns` enables multicast DNS/DNS-SD discovery on the LAN; its
+default is false and `--print-config` reports `P2PMDNS`. It is rejected
+in mainnet, with `--p2p-local-only`, or with a loopback-only listen
+address. It never enables itself; use explicit bootstrap for isolated
+loopback testing. Only direct TCP/QUIC IP endpoints on a local multicast
+interface's subnet are candidates. Announcements contain the network
+fingerprint (mode, chain and genesis), public peer ID and listening
+endpoints. The existing connection limits, retry schedule and status
+handshake still apply. No unaccepted candidate is saved as a known peer.
+
+On a machine with working multicast interfaces (UDP 5353), run two
+testnet nodes with separate directories and ports, enabling discovery
+on both:
+
+```sh
+./galbend-testnet --data-dir ./node-a --p2p-port 28444 --p2p-mdns --log-level info
+./galbend-testnet --data-dir ./node-b --p2p-port 28445 --p2p-mdns --log-level info
+```
+
+Do not use this on a network where LAN announcements are unwanted.
+The backend needs a working non-loopback multicast interface and a LAN
+listener. If it cannot start, startup fails instead of silently
+disabling discovery. Linux/amd64 validation covered configuration,
+filtering, candidate dialing and startup failure; the sandbox disallows
+interface enumeration, so the positive LAN multicast integration test
+is pending on a compatible machine. Other platforms have not been tested.
+
+## Mining with a local worker
+
+Mining is opt-in. Supply a trusted protocol-v1 worker executable and a
+canonical Galben payout address (replace the placeholders):
+
+```sh
+./galbend-testnet --data-dir ./node-a --p2p-local-only \
+  --mining --miner-path ../galben-miner/target/release/galben-miner --mining-address PAYOUT_ADDRESS \
+  --miner-backend cpu --miner-threads 2 --mining-refresh-seconds 10
+```
+
+The worker path is an explicit absolute or relative filesystem path, not
+a command line or a PATH search. The worker receives only the public
+backend, device and thread preferences, no inherited environment, private keys
+or wallet access. Go builds, validates, signs and submits blocks; the
+Rust worker only searches the public challenge.
+
+Build galben-miner separately with Rust 1.101.0 and
+`cargo build --offline --locked --release`. `--miner-backend auto|cpu|gpu`
+defaults to auto. Auto tries usable OpenCL GPUs in enumeration order and
+falls back to CPU only without an explicit device request. GPU requires
+a usable GPU; CPU never loads OpenCL. `--miner-device INDEX` selects a
+zero-based GPU index reported by `galben-miner --list-devices` (standalone
+diagnostic command). A specified GPU cannot be silently replaced, even
+in auto mode. The options require mining and are included in the
+effective configuration. `--miner-threads` defaults to 0 (available CPU
+parallelism, capped at 256); it controls the CPU backend only.
+An unavailable requested GPU/device stops the daemon with exit code 1
+and an explicit diagnostic. Logs identify the selected backend.
+Debug logs include cumulative hash attempts and average hashes per second.
+
+The optional OpenCL 1.2 runtime is loaded dynamically on Linux or Windows;
+no GPU dependency is required for CPU. Install a compatible vendor driver
+to use physical GPU mining. Physical device validation is still pending;
+the simulated tests do not measure GPU throughput. See galben-miner README
+for hardware test instructions. Update the daemon and worker together.
+
+The node creates a separate persistent block-signing seed
+(`<data-dir>/<network>/mining.seed`) only when mining is enabled. It is an
+unencrypted 32-byte file with owner-only permissions on Unix. Protect and
+back it up; losing it changes the block signer. Do not copy it to multiple
+independent miners. The payout address is independent of this signer and
+the P2P identity; no payout private key is required. Wallet-controlled
+stake deposits are not supplied by this coordinator; any mandatory stake
+requirements still apply.
+
+Normally mining waits for an accepted peer and `Synced` state; it pauses
+on loss of synchronization, maintenance failure or pending block activation.
+For an isolated testnet only, add both `--p2p-local-only` and
+`--mining-allow-offline` to permit the first block without transport
+connections or accepted peers at height zero. Once the first block is
+active, this exception ends. Mainnet rejects this option. With two
+connected testnet nodes no exception is needed; use matching consensus
+rules, different data directories and ports, and explicit bootstrap.
+
+A change in tip, expiry or a mempool revision after the configured refresh
+interval cancels the retained job; the coordinator discards late or
+duplicate responses. The healthy worker reports progress at least once
+per second; a blocked IPC operation times out after five seconds.
+`PendingActivation` means validated and eligible for relay, but not yet
+active. `Valid` is also relayed. A relay failure does not undo local
+acceptance. Mining waits while a block is pending.
+
+An explicit unavailable backend/device error is fatal without retries. Other
+worker startup, protocol or proof failures allow at most three launches
+per daemon run, with one- and two-second retry delays. Exhaustion closes
+the node and returns exit code 1. On shutdown the daemon cancels active
+work, requests worker shutdown, and closes and reaps the process even
+after timeout. Fixed diagnostics use the `mining` log component. Arbitrary
+child stderr is discarded rather than mixed into daemon logs.
 
 ## License
 

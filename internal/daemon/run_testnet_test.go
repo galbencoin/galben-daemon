@@ -38,6 +38,7 @@ func testForegroundShutdown(t *testing.T, level string) {
 	dir := t.TempDir()
 	args := []string{"--data-dir", dir, "--min-free-disk-gib=0", "--db-cache-mib=4", fmt.Sprintf("--p2p-port=%d", port)}
 	if level != "" {
+		args = append(args, "--node=true", "--wallet=false", "--mining=false", "--rpc=false")
 		args = append(args, "--log-level", level, "--log-format", "json")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

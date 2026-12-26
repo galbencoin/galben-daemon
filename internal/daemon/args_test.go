@@ -87,7 +87,7 @@ func TestInformationalActions(t *testing.T) {
 			switch action {
 			case "--help", "-h":
 				if !strings.Contains(out.String(), "p2p-port") || !strings.Contains(out.String(), node.CompiledNetwork()) ||
-					strings.Contains(out.String(), "mining-refresh-seconds") || !strings.Contains(out.String(), "log-level") || !strings.Contains(out.String(), "log-format") {
+					!strings.Contains(out.String(), "mining-refresh-seconds") || !strings.Contains(out.String(), "log-level") || !strings.Contains(out.String(), "log-format") || !strings.Contains(out.String(), "p2p-listen-address") || !strings.Contains(out.String(), "p2p-local-only") || !strings.Contains(out.String(), "p2p-bootstrap") {
 					t.Fatal(out.String())
 				}
 			case "--version":
@@ -112,8 +112,11 @@ func TestUsageErrors(t *testing.T) {
 		{"--max-pending-memory-mib=18446744073709551616"}, {"--signature-workers=-1"},
 		{"--p2p-max-peers=5"}, {"--p2p-block-download-timeout-seconds=1"}, {"--p2p-mempool-sync=bad"},
 		{"--help", "--version"}, {"--version", "--print-config"}, {"--print-config", "--p2p-port=0"},
-		{"--mining-refresh-seconds=15"}, {"--p2p-local-only"}, {"--p2p-bootstrap=x"}, {"--log-level=trace"}, {"--log-format=yaml"},
-		{"--wallet"}, {"--mining"}, {"--rpc"}, {"--test-base-difficulty=2"},
+		{"--mining-refresh-seconds=15"}, {"--p2p-local-only=true", "--p2p-listen-address=0.0.0.0"}, {"--p2p-listen-address=localhost"}, {"--p2p-listen-address=127.0.0.1:28445"}, {"--p2p-local-only=invalid"}, {"--p2p-bootstrap=x"}, {"--log-level=verbose"}, {"--log-format=yaml"},
+		{"--wallet"}, {"--mining"}, {"--rpc"}, {"--test-base-difficulty=1"}, {"--test-difficulty-growth-interval=0"},
+	}
+	if node.CompiledNetwork() == "mainnet" {
+		tests = append(tests, []string{"--p2p-local-only"})
 	}
 	for _, args := range tests {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -127,5 +130,103 @@ func TestUsageErrors(t *testing.T) {
 				t.Fatal("usage error created data", err)
 			}
 		})
+	}
+}
+
+func TestListenFlags(t *testing.T) {
+	t.Setenv("GALBEN_P2P_LISTEN_ADDRESS", "invalid")
+	t.Setenv("GALBEN_P2P_LOCAL_ONLY", "invalid")
+	defaults, err := node.DefaultConfig()
+	if err != nil || defaults.P2P.ListenAddress != "" || defaults.P2P.LocalOnly {
+		t.Fatal(defaults, err)
+	}
+	for _, address := range []string{"127.0.0.1", "::1", "0.0.0.0", "::"} {
+		var out, stderr bytes.Buffer
+		if code := Run(context.Background(), []string{"--print-config", "--p2p-listen-address=" + address}, &out, &stderr); code != ExitSuccess || stderr.Len() != 0 {
+			t.Fatal(code, stderr.String())
+		}
+		var d effectiveConfig
+		if err := json.Unmarshal(out.Bytes(), &d); err != nil || d.Config.P2P.ListenAddress != address || d.Config.P2P.LocalOnly {
+			t.Fatal(d, err)
+		}
+	}
+	if node.CompiledNetwork() == "testnet" {
+		for _, address := range []string{"", "127.0.0.1", "::1"} {
+			a, _, err := parse([]string{"--p2p-local-only", "--p2p-listen-address=" + address}, defaults, &bytes.Buffer{})
+			if err != nil || !a.config.P2P.LocalOnly || a.config.P2P.ListenAddress != address {
+				t.Fatal(a, err)
+			}
+		}
+	}
+}
+
+func TestBootstrapFlags(t *testing.T) {
+	// A fixed public peer ID; no identity or socket is created by parsing.
+	const id = "12D3KooWFbabE7LFoNgsFH3xYbc7pGncKMMWrsn1cpEYP1k7LWyG"
+	tcp := "/ip4/127.0.0.1/tcp/28444/p2p/" + id
+	quic := "/ip6/::1/udp/28444/quic-v1/p2p/" + id
+	t.Setenv("GALBEN_P2P_BOOTSTRAP", "invalid")
+	dir := filepath.Join(t.TempDir(), "not-created")
+	args := []string{"--data-dir", dir, "--print-config", "--p2p-bootstrap", tcp, "--p2p-bootstrap=" + quic, "--p2p-bootstrap=" + tcp}
+	var out, stderr bytes.Buffer
+	code := Run(context.Background(), args, &out, &stderr)
+	if node.CompiledNetwork() == "mainnet" {
+		if code != ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "only in testnet") {
+			t.Fatal(code, out.String(), stderr.String())
+		}
+	} else {
+		var d effectiveConfig
+		if err := json.Unmarshal(out.Bytes(), &d); code != ExitSuccess || stderr.Len() != 0 || err != nil ||
+			len(d.P2PBootstrap) != 2 || d.P2PBootstrap[0] != tcp || d.P2PBootstrap[1] != quic {
+			t.Fatal(code, d, err, stderr.String())
+		}
+	}
+	for _, value := range []string{"", "credential-secret-marker", "/ip4/127.0.0.1/tcp/28444", "/ip4/192.0.2.1/tcp/28444/p2p/" + id} {
+		out.Reset()
+		stderr.Reset()
+		code := Run(context.Background(), []string{"--data-dir", dir, "--p2p-local-only", "--p2p-bootstrap=" + value}, &out, &stderr)
+		if code != ExitUsage || out.Len() != 0 || stderr.Len() == 0 || strings.Contains(stderr.String(), "credential-secret-marker") {
+			t.Fatal(code, out.String(), stderr.String())
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("bootstrap validation created data", err)
+	}
+}
+
+func TestMDNSFlags(t *testing.T) {
+	t.Setenv("GALBEN_P2P_MDNS", "true")
+	dir := filepath.Join(t.TempDir(), "not-created")
+	for _, tc := range []struct {
+		args             []string
+		enabled, invalid bool
+	}{
+		{nil, false, false},
+		{[]string{"--p2p-mdns=false"}, false, false},
+		{[]string{"--p2p-mdns"}, true, node.CompiledNetwork() != "testnet"},
+		{[]string{"--p2p-mdns", "--p2p-local-only"}, true, true},
+		{[]string{"--p2p-mdns", "--p2p-listen-address", "127.0.0.1"}, true, true},
+		{[]string{"--p2p-mdns=invalid"}, false, true},
+	} {
+		var out, stderr bytes.Buffer
+		args := append([]string{"--data-dir", dir, "--print-config"}, tc.args...)
+		code := Run(context.Background(), args, &out, &stderr)
+		if tc.invalid {
+			if code != ExitUsage || out.Len() != 0 || stderr.Len() == 0 {
+				t.Fatal(args, code, out.String(), stderr.String())
+			}
+			continue
+		}
+		var d effectiveConfig
+		if err := json.Unmarshal(out.Bytes(), &d); code != ExitSuccess || stderr.Len() != 0 || err != nil || d.P2PMDNS != tc.enabled {
+			t.Fatal(args, code, d, err, stderr.String())
+		}
+	}
+	var out, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"--help"}, &out, &stderr); code != ExitSuccess || !strings.Contains(out.String(), "-p2p-mdns") {
+		t.Fatal(code, out.String(), stderr.String())
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("mDNS arguments created data", err)
 	}
 }

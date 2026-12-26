@@ -1,0 +1,159 @@
+package daemon
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"galben.org/node"
+	"galben.org/wallet"
+)
+
+const maxWalletPassword = 4096
+
+var (
+	errWalletPermissions = errors.New("wallet and password files must be private regular files")
+	errWalletPlatform    = errors.New("wallet file permissions are not supported on this platform")
+)
+
+// The operator must keep the containing directories under their control.
+// Check the opened file identity as well as the path before reading secrets.
+func privateWalletFile(path string) (os.FileInfo, error) {
+	// Windows ACLs cannot be validated using POSIX mode bits. Fail closed
+	// until the wallet service supports checking these permissions.
+	if runtime.GOOS == "windows" {
+		return nil, errWalletPlatform
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errWalletPermissions
+	}
+	return info, nil
+}
+
+func readWalletPassword(path string, walletInfo os.FileInfo) ([]byte, error) {
+	return readWalletInput(path, walletInfo, maxWalletPassword)
+}
+
+func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, error) {
+	info, err := privateWalletFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if (forbidden != nil && os.SameFile(info, forbidden)) || info.Size() < 1 || info.Size() > int64(limit) {
+		return nil, wallet.ErrInvalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() ||
+		opened.Mode().Perm()&0077 != 0 {
+		return nil, errWalletPermissions
+	}
+	password := make([]byte, limit+1)
+	n, err := io.ReadFull(f, password)
+	if err != io.ErrUnexpectedEOF || n == 0 || n > limit {
+		clear(password)
+		return nil, wallet.ErrInvalid
+	}
+	return password[:n], nil
+}
+
+func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
+	info, err := privateWalletFile(m.walletFile)
+	if err != nil {
+		return nil, err
+	}
+	password, err := readWalletPassword(m.walletPasswordFile, info)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(password)
+	backend, err := n.WalletBackend()
+	if err != nil {
+		return nil, err
+	}
+	tip, err := backend.Tip()
+	if err != nil {
+		return nil, err
+	}
+	return wallet.Open(m.walletFile, password, wallet.Config{Network: tip.Network, Backend: backend})
+}
+
+func walletMode(mode wallet.Mode) string {
+	if mode == wallet.WatchOnly {
+		return "watch-only"
+	}
+	return "locked"
+}
+
+// Never log raw errors, filenames, passwords or wallet contents.
+func walletReason(err error) string {
+	switch {
+	case errors.Is(err, wallet.ErrAuth):
+		return "invalid password or damaged wallet"
+	case errors.Is(err, wallet.ErrNetwork):
+		return "network or genesis mismatch"
+	case errors.Is(err, wallet.ErrBusy):
+		return "wallet in use"
+	case errors.Is(err, errWalletPlatform):
+		return "wallet file permission verification is unavailable on this platform"
+	case errors.Is(err, errWalletFileConflict):
+		return errWalletFileConflict.Error()
+	case errors.Is(err, errWalletPermissions):
+		return "wallet, password and recovery files must be private regular files"
+	case errors.Is(err, os.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, os.ErrExist):
+		return "wallet or recovery destination already exists"
+	case errors.Is(err, os.ErrNotExist):
+		return "wallet, password or recovery file not found"
+	case errors.Is(err, wallet.ErrInvalid):
+		return "invalid wallet, password or recovery file"
+	default:
+		return "wallet initialization failed"
+	}
+}
+
+// Reject overlapping log destinations before logging can append or rotate
+// files. Resolve directory aliases and detect existing hard-link aliases.
+func walletLogConflict(m modeOptions, logFile string) bool {
+	if logFile == "" {
+		return false
+	}
+	canonical := func(path string) string {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return filepath.Clean(path)
+		}
+		dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err == nil {
+			return filepath.Join(dir, filepath.Base(abs))
+		}
+		return abs
+	}
+	logPath := canonical(logFile)
+	logInfo, _ := os.Stat(logFile)
+	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletFile + ".lock", m.walletRecoveryFile} {
+		if path == "" {
+			continue
+		}
+		filePath := canonical(path)
+		if filePath == logPath || strings.HasPrefix(filePath, logPath+".galbend.") {
+			return true
+		}
+		if info, err := os.Stat(path); err == nil && logInfo != nil && os.SameFile(info, logInfo) {
+			return true
+		}
+	}
+	return false
+}
