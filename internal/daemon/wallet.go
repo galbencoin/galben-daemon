@@ -90,15 +90,23 @@ func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 }
 
 func walletMode(mode wallet.Mode) string {
-	if mode == wallet.WatchOnly {
+	switch mode {
+	case wallet.WatchOnly:
 		return "watch-only"
+	case wallet.Unlocked:
+		return "unlocked"
+	case wallet.StakingOnly:
+		return "staking-only"
+	default:
+		return "locked"
 	}
-	return "locked"
 }
 
 // Never log raw errors, filenames, passwords or wallet contents.
 func walletReason(err error) string {
 	switch {
+	case errors.Is(err, wallet.ErrLocked):
+		return "wallet locked or operation not permitted"
 	case errors.Is(err, wallet.ErrAuth):
 		return "invalid password or damaged wallet"
 	case errors.Is(err, wallet.ErrNetwork):
@@ -110,15 +118,15 @@ func walletReason(err error) string {
 	case errors.Is(err, errWalletFileConflict):
 		return errWalletFileConflict.Error()
 	case errors.Is(err, errWalletPermissions):
-		return "wallet, password and recovery files must be private regular files"
+		return "wallet, password, recovery and address files must be private regular files"
 	case errors.Is(err, os.ErrPermission):
 		return "permission denied"
 	case errors.Is(err, os.ErrExist):
 		return "wallet or recovery destination already exists"
 	case errors.Is(err, os.ErrNotExist):
-		return "wallet, password or recovery file not found"
+		return "wallet, password, recovery or address file not found"
 	case errors.Is(err, wallet.ErrInvalid):
-		return "invalid wallet, password or recovery file"
+		return "invalid wallet, password, recovery or address file"
 	default:
 		return "wallet initialization failed"
 	}
@@ -143,7 +151,7 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 	}
 	logPath := canonical(logFile)
 	logInfo, _ := os.Stat(logFile)
-	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletFile + ".lock", m.walletRecoveryFile} {
+	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletFile + ".lock", m.walletRecoveryFile, m.walletAddressesFile} {
 		if path == "" {
 			continue
 		}
@@ -156,4 +164,11 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 		}
 	}
 	return false
+}
+
+func walletCancellationMessage(m modeOptions) string {
+	if m.walletAction == "inspect" {
+		return "Wallet inspection cancelled"
+	}
+	return "Wallet provisioning cancelled"
 }

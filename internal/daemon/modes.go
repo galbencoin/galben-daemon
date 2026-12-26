@@ -15,19 +15,22 @@ type services struct {
 
 type modeOptions struct {
 	services
-	offline            bool
-	remoteNode         string
-	walletFile         string
-	walletPasswordFile string
-	walletAction       string
-	walletRecoveryFile string
-	miningAddress      string
-	minerPath          string
-	minerBackend       string
-	minerDevice        string
-	minerThreads       uint64
-	miningAllowOffline bool
-	bootstrapOnly      bool
+	offline              bool
+	remoteNode           string
+	walletFile           string
+	walletPasswordFile   string
+	walletAction         string
+	walletRecoveryFile   string
+	walletAddressesFile  string
+	walletUnlockSeconds  uint64
+	walletControlSignals bool
+	miningAddress        string
+	minerPath            string
+	minerBackend         string
+	minerDevice          string
+	minerThreads         uint64
+	miningAllowOffline   bool
+	bootstrapOnly        bool
 }
 
 func (m *modeOptions) register(f *flag.FlagSet) {
@@ -35,8 +38,11 @@ func (m *modeOptions) register(f *flag.FlagSet) {
 	f.BoolVar(&m.Wallet, "wallet", false, "Enable the local wallet")
 	f.StringVar(&m.walletFile, "wallet-file", "", "Encrypted wallet file")
 	f.StringVar(&m.walletPasswordFile, "wallet-password-file", "", "Private file containing the wallet password (raw bytes)")
-	f.StringVar(&m.walletAction, "wallet-action", "open", "Local wallet action: open, create or restore")
+	f.StringVar(&m.walletAction, "wallet-action", "open", "Local wallet action: open, create, restore, create-watch-only or inspect")
 	f.StringVar(&m.walletRecoveryFile, "wallet-recovery-file", "", "Private recovery phrase file (new for create, existing for restore)")
+	f.StringVar(&m.walletAddressesFile, "wallet-addresses-file", "", "Private list of public addresses for create-watch-only")
+	f.Uint64Var(&m.walletUnlockSeconds, "wallet-unlock-seconds", 0, "Unlock on open for 1-3600 seconds (0 stays locked)")
+	f.BoolVar(&m.walletControlSignals, "wallet-control-signals", false, "Enable local SIGUSR1 lock and SIGUSR2 authenticated temporary unlock")
 	f.BoolVar(&m.Mining, "mining", false, "Enable mining with a trusted local worker")
 	f.BoolVar(&m.RPC, "rpc", false, "RPC service (unavailable)")
 	f.BoolVar(&m.offline, "offline", false, "Offline wallet mode (unavailable)")
@@ -56,13 +62,17 @@ type modeError string
 func (e modeError) Error() string { return string(e) }
 
 func (m modeOptions) validate(f *flag.FlagSet) error {
-	var walletOption, walletFileOption, recoveryOption, miningOption, nodeOption, deviceOption bool
+	var walletOption, walletFileOption, recoveryOption, addressesOption, controlOption, miningOption, nodeOption, deviceOption bool
 	f.Visit(func(option *flag.Flag) {
 		switch option.Name {
 		case "offline", "remote-node":
 			walletOption = true
 		case "wallet-recovery-file":
 			walletFileOption, recoveryOption = true, true
+		case "wallet-addresses-file":
+			walletFileOption, addressesOption = true, true
+		case "wallet-unlock-seconds", "wallet-control-signals":
+			walletFileOption, controlOption = true, true
 		case "wallet-file", "wallet-password-file", "wallet-action":
 			walletFileOption = true
 		case "miner-device":
@@ -107,14 +117,24 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 		return modeError("Wallet service is unavailable without a local node")
 	case m.Wallet && (m.walletFile == "" || m.walletPasswordFile == ""):
 		return modeError("Local wallet requires --wallet-file and --wallet-password-file")
-	case m.Wallet && m.walletAction != "open" && m.walletAction != "create" && m.walletAction != "restore":
-		return modeError("Wallet action must be open, create or restore")
-	case recoveryOption && m.walletAction == "open":
+	case m.Wallet && m.walletAction != "open" && m.walletAction != "inspect" && !m.provisionsWallet():
+		return modeError("Wallet action must be open, create, restore, create-watch-only or inspect")
+	case recoveryOption && m.walletAction != "create" && m.walletAction != "restore":
 		return modeError("Recovery file requires wallet action create or restore")
-	case m.Wallet && m.walletAction != "open" && m.walletRecoveryFile == "":
+	case m.Wallet && (m.walletAction == "create" || m.walletAction == "restore") && m.walletRecoveryFile == "":
 		return modeError("Wallet creation and restoration require --wallet-recovery-file")
+	case addressesOption && m.walletAction != "create-watch-only":
+		return modeError("Address file requires wallet action create-watch-only")
+	case m.Wallet && m.walletAction == "create-watch-only" && m.walletAddressesFile == "":
+		return modeError("Watch-only creation requires --wallet-addresses-file")
+	case controlOption && m.walletAction != "open":
+		return modeError("Wallet session controls require wallet action open")
+	case m.walletUnlockSeconds > maxWalletUnlockSeconds:
+		return modeError("Wallet unlock seconds must be between 0 and 3600")
+	case m.walletControlSignals && !walletSignalsSupported:
+		return modeError("Wallet control signals are unavailable on this platform")
 	case m.Wallet && m.walletAction != "open" && m.Mining:
-		return modeError("Wallet creation and restoration cannot run with mining")
+		return modeError("Wallet one-shot actions cannot run with mining")
 	case m.RPC:
 		return modeError("RPC service is unavailable")
 	case m.Mining && node.ValidateMiningAddress(m.miningAddress) != nil:
@@ -129,4 +149,8 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 		return modeError("Mining requires --miner-path")
 	}
 	return nil
+}
+
+func (m modeOptions) provisionsWallet() bool {
+	return m.walletAction == "create" || m.walletAction == "restore" || m.walletAction == "create-watch-only"
 }

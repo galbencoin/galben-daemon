@@ -1,0 +1,130 @@
+package daemon
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+
+	"galben.org/wallet"
+)
+
+const maxWalletUnlockSeconds = 3600
+
+func walletUnlockDuration(m modeOptions) time.Duration {
+	if m.walletUnlockSeconds == 0 {
+		return wallet.DefaultUnlockTimeout
+	}
+	return time.Duration(m.walletUnlockSeconds) * time.Second
+}
+
+// Reauthenticate every unlock using the private password file. Revoke any
+// existing session first, so a failed reauthentication leaves it locked.
+func unlockLocalWallet(w *wallet.Wallet, m modeOptions) error {
+	w.Lock()
+	if w.Mode() == wallet.WatchOnly {
+		return wallet.ErrLocked
+	}
+	info, err := privateWalletFile(m.walletFile)
+	if err != nil {
+		return err
+	}
+	password, err := readWalletPassword(m.walletPasswordFile, info)
+	if err != nil {
+		return err
+	}
+	defer clear(password)
+	return w.Unlock(password, walletUnlockDuration(m))
+}
+
+func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (func(), error) {
+	log := logger.With("component", "wallet")
+	diagnostic := logger.With("component", "daemon")
+	if m.walletUnlockSeconds != 0 {
+		if err := unlockLocalWallet(w, m); err != nil {
+			return nil, err
+		}
+		log.Info("Wallet unlocked", "seconds", m.walletUnlockSeconds)
+	}
+	if !m.walletControlSignals && m.walletUnlockSeconds == 0 {
+		return nil, nil
+	}
+	var signals <-chan os.Signal
+	stopSignals := func() {}
+	if m.walletControlSignals {
+		signals, stopSignals = subscribeWalletSignals()
+		log.Info("Wallet control ready")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer w.Lock()
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		previous := w.Mode()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case sig := <-signals:
+				// Do not start another credential operation during shutdown.
+				if ctx.Err() != nil {
+					return
+				}
+				switch walletSignalAction(sig) {
+				case "lock":
+					w.Lock()
+					log.Info("Wallet lock requested", "mode", walletMode(w.Mode()))
+				case "unlock":
+					if err := unlockLocalWallet(w, m); err != nil {
+						diagnostic.Error("Wallet unlock failed", "reason", walletReason(err), "mode", walletMode(w.Mode()))
+					} else {
+						log.Info("Wallet unlocked", "seconds", int64(walletUnlockDuration(m)/time.Second))
+					}
+				}
+				previous = w.Mode()
+			case <-ticker.C:
+				current := w.Mode()
+				if previous == wallet.Unlocked && current == wallet.Locked {
+					log.Info("Wallet locked", "reason", "timeout")
+				}
+				previous = current
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+		stopSignals()
+	}, nil
+}
+
+// Only public wallet metadata and already allocated addresses are returned.
+// No wallet mutation, signing, balance lookup or history scan is performed.
+func inspectWallet(w *wallet.Wallet, out io.Writer) error {
+	info := w.Info()
+	view := struct {
+		Mode             string
+		ChainID          string
+		Genesis          string
+		WatchOnly        bool
+		CreationHeight   uint64
+		NextAddressIndex uint64
+		Addresses        []wallet.Entry
+	}{
+		Mode:             walletMode(w.Mode()),
+		ChainID:          hex.EncodeToString(info.Network.ChainID[:]),
+		Genesis:          hex.EncodeToString(info.Network.Genesis[:]),
+		WatchOnly:        info.Watch,
+		CreationHeight:   info.CreationHeight,
+		NextAddressIndex: info.NextAddressIndex,
+		Addresses:        w.Addresses(),
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(view)
+}

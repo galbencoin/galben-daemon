@@ -35,6 +35,9 @@ type effectiveConfig struct {
 	WalletPasswordFileSet    bool
 	WalletAction             string
 	WalletRecoveryFileSet    bool
+	WalletAddressesFileSet   bool
+	WalletUnlockSeconds      uint64
+	WalletControlSignals     bool
 	MinerPath, MiningAddress string
 	MinerBackend             string
 	MinerDevice              string
@@ -111,7 +114,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case a.printConfig:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
+		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", WalletAddressesFileSet: a.modes.walletAddressesFile != "", WalletUnlockSeconds: a.modes.walletUnlockSeconds, WalletControlSignals: a.modes.walletControlSignals, MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
 			diagnostic.Error("Write configuration failed")
 			return ExitOperational
 		}
@@ -119,16 +122,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if ctx.Err() != nil {
 		if a.modes.Wallet && a.modes.walletAction != "open" {
-			diagnostic.Error("Wallet provisioning cancelled")
+			diagnostic.Error(walletCancellationMessage(a.modes))
 			return ExitOperational
 		}
 		return ExitSuccess
 	}
 	if a.modes.Wallet && walletLogConflict(a.modes, a.logs.LogFile) {
-		diagnostic.Error("Wallet, password and recovery files must not be log files or log archives")
+		diagnostic.Error("Wallet, password, recovery and address files must not be log files or log archives")
 		return ExitUsage
 	}
-	if a.modes.Wallet && a.modes.walletAction != "open" {
+	if a.modes.Wallet && a.modes.provisionsWallet() {
 		if err := checkWalletProvisioning(a.modes); err != nil {
 			diagnostic.Error("Invalid wallet provisioning files", "reason", walletReason(err))
 			return ExitOperational
@@ -143,12 +146,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	restore := logging.Dependencies(logger, a.logLevel)
 	defer restore()
 	if a.modes.Node {
-		return runNode(ctx, a, logger)
+		return runNode(ctx, a, logger, stdout)
 	}
 	return ExitUsage
 }
 
-func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
+func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
 	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
 	if a.consensus != nil {
@@ -175,7 +178,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
 	if err != nil {
 		if ctx.Err() != nil && onlyCancellation(err, nodeCtx.Err()) {
 			if a.modes.Wallet && a.modes.walletAction != "open" {
-				log.Error("Wallet provisioning cancelled")
+				log.Error(walletCancellationMessage(a.modes))
 				return ExitOperational
 			}
 			return ExitSuccess
@@ -191,13 +194,14 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
 	startup.Info("Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State)
 	code := ExitSuccess
 	var localWallet *wallet.Wallet
+	var stopWalletSession func()
 	walletCancelled := ctx.Err() != nil
 	if a.modes.Wallet && a.modes.walletAction != "open" && walletCancelled {
-		log.Error("Wallet provisioning cancelled")
+		log.Error(walletCancellationMessage(a.modes))
 		code = ExitOperational
 	}
 	if a.modes.Wallet && !walletCancelled {
-		if a.modes.walletAction == "open" {
+		if !a.modes.provisionsWallet() {
 			localWallet, err = openLocalWallet(n, a.modes)
 		} else {
 			var recoverySaved bool
@@ -210,7 +214,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
 			}
 		}
 		if err != nil {
-			if a.modes.walletAction == "open" {
+			if !a.modes.provisionsWallet() {
 				log.Error("Open wallet failed", "reason", walletReason(err))
 			} else {
 				log.Error("Wallet provisioning failed", "reason", walletReason(err))
@@ -223,8 +227,24 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
 				message = "Wallet created"
 			case "restore":
 				message = "Wallet restored"
+			case "create-watch-only":
+				message = "Watch-only wallet created"
 			}
-			logger.With("component", "wallet").Info(message, "mode", walletMode(localWallet.Mode()))
+			walletLog := logger.With("component", "wallet")
+			walletLog.Info(message, "mode", walletMode(localWallet.Mode()))
+			switch a.modes.walletAction {
+			case "open":
+				stopWalletSession, err = startWalletSession(localWallet, a.modes, logger)
+				if err != nil {
+					log.Error("Wallet session failed", "reason", walletReason(err))
+					code = ExitOperational
+				}
+			case "inspect":
+				if err := inspectWallet(localWallet, stdout); err != nil {
+					log.Error("Write wallet information failed")
+					code = ExitOperational
+				}
+			}
 		}
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
@@ -241,6 +261,9 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger) int {
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
 		<-ctx.Done()
+	}
+	if stopWalletSession != nil {
+		stopWalletSession()
 	}
 	if localWallet != nil {
 		if err := localWallet.Close(); err != nil {

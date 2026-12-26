@@ -5,14 +5,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"galben.org/node"
 	"galben.org/wallet"
 )
 
-const maxWalletRecovery = 4096
+const (
+	maxWalletRecovery      = 4096
+	maxWatchAddressesBytes = 1 << 20
+	maxWatchAddresses      = 4096
+)
 
-var errWalletFileConflict = errors.New("wallet, lock, password and recovery files must be distinct")
+var errWalletFileConflict = errors.New("wallet, lock, password, recovery and address files must be distinct")
 
 // Provisioning requires new destinations. The wallet package also commits
 // with a no-replace link, so concurrent creation cannot overwrite a wallet.
@@ -36,12 +41,16 @@ func checkWalletProvisioning(m modeOptions) error {
 	if runtime.GOOS == "windows" {
 		return errWalletPlatform
 	}
-	if m.walletAction != "create" && m.walletAction != "restore" {
+	if !m.provisionsWallet() {
 		return wallet.ErrInvalid
 	}
 	// Resolve aliases through existing parent directories; the operator
 	// is responsible for keeping these directories under their control.
-	paths := []string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile, m.walletRecoveryFile}
+	input := m.walletRecoveryFile
+	if m.walletAction == "create-watch-only" {
+		input = m.walletAddressesFile
+	}
+	paths := []string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile, input}
 	names := make(map[string]bool)
 	var files []os.FileInfo
 	for _, path := range paths {
@@ -86,7 +95,7 @@ func checkWalletProvisioning(m modeOptions) error {
 	if m.walletAction == "create" {
 		return newWalletDestination(m.walletRecoveryFile)
 	}
-	_, err := privateWalletFile(m.walletRecoveryFile)
+	_, err := privateWalletFile(input)
 	return err
 }
 
@@ -139,6 +148,14 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 	}
 	defer clear(password)
 	cfg := wallet.Config{Network: tip.Network, Backend: backend}
+	if m.walletAction == "create-watch-only" {
+		addresses, err := readWatchAddresses(m.walletAddressesFile)
+		if err != nil {
+			return nil, false, err
+		}
+		w, err := wallet.CreateWatchOnly(m.walletFile, password, cfg, addresses)
+		return w, false, err
+	}
 	if m.walletAction == "create" {
 		cfg.CreationHeight = tip.Height
 		phrase, err := wallet.GenerateMnemonic()
@@ -161,4 +178,29 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 	defer clear(recovery)
 	w, err := wallet.Restore(m.walletFile, password, cfg, string(recovery))
 	return w, false, err
+}
+
+func readWatchAddresses(path string) ([]string, error) {
+	raw, err := readWalletInput(path, nil, maxWatchAddressesBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	addresses := strings.Fields(string(raw))
+	if len(addresses) == 0 || len(addresses) > maxWatchAddresses {
+		return nil, wallet.ErrInvalid
+	}
+	seen := make(map[string]bool, len(addresses))
+	for _, address := range addresses {
+		decoded, err := wallet.DecodeAddress(address)
+		if err != nil {
+			return nil, wallet.ErrInvalid
+		}
+		canonical, err := wallet.EncodeAddress(decoded)
+		if err != nil || canonical != address || seen[address] {
+			return nil, wallet.ErrInvalid
+		}
+		seen[address] = true
+	}
+	return addresses, nil
 }

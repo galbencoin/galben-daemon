@@ -103,7 +103,8 @@ until shutdown, and closed before the node ledger. Failure to open the
 wallet stops the node and returns exit code 1. `--print-config` performs
 no file reads and reports the wallet path and whether a password file is
 configured, not its path or contents. Mining, if enabled, still uses its separate block signer. The default
-wallet action is `open`, which holds the wallet until shutdown.
+wallet action is `open`, which holds the wallet until shutdown. The
+wallet remains locked unless explicitly unlocked.
 
 ### Create or restore a local wallet
 
@@ -157,6 +158,83 @@ erasure of immutable strings and library copies.
 recovery file was configured without reading it or printing its path.
 To run the newly created or restored wallet later, use the default
 `open` action without a recovery file.
+
+### Temporary wallet sessions
+
+An ordinary wallet opens locked by default. On POSIX systems, an
+explicit unlock duration from 1 to 3600 seconds unlocks it after opening:
+
+```sh
+./galbend-testnet --wallet --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password \
+  --wallet-unlock-seconds 60 --log-level info
+```
+
+The password is re-read from the private file and authenticated by the
+wallet library before unlocking. The library clears the signing seed
+when the duration expires or Lock/Close is called. An unlock is never
+persisted. Shutdown stops and joins the control session before closing
+the wallet. A watch-only wallet refuses to unlock.
+
+Optionally enable process-local signal controls with
+`--wallet-control-signals`. Wait for the `Wallet control ready` event at
+info level before using them, and address the PID of the running daemon:
+
+```sh
+kill -USR1 GALBEND_PID  # request lock
+kill -USR2 GALBEND_PID  # reauthenticate and temporarily unlock
+```
+
+When no startup unlock duration was specified, the daemon stays locked
+until the unlock signal; that signal uses the library default of 300
+seconds. An explicit duration is also used for subsequent unlocks.
+A failed reauthentication revokes the existing unlock and logs only a
+fixed diagnostic. These signals are opt-in local operator controls, not
+a separate authentication boundary or reliable RPC transport: only
+trusted users who can signal the process and control the password file
+should operate them. POSIX signals may coalesce; send one request at a
+time and confirm the resulting log event. Do not signal after shutdown
+starts. The wallet control never authorizes mining's independent signer.
+The unlock and control options are accepted only with `open`.
+
+### Watch-only wallets and read-only inspection
+
+Create a permanently watch-only wallet from a private regular file
+containing one or more canonical public Galben addresses separated by
+whitespace. The file must have private permissions (0600 is recommended),
+at most 1 MiB and at most 4096 distinct addresses. The destination must
+be new. No mnemonic is generated, no signing seed is stored and the
+wallet cannot be unlocked. The operator must select the intended node
+network; addresses alone do not identify a network.
+
+```sh
+./galbend-testnet --wallet --wallet-action create-watch-only \
+  --wallet-file /private/watch.wallet \
+  --wallet-password-file /private/watch-password \
+  --wallet-addresses-file /private/public-addresses --log-level info
+```
+
+Inspect an existing ordinary or watch-only wallet without changing its
+encrypted file:
+
+```sh
+./galbend-testnet --wallet --wallet-action inspect \
+  --wallet-file /private/watch.wallet \
+  --wallet-password-file /private/watch-password
+```
+
+Inspection writes JSON to stdout with the mode, ChainID, genesis,
+watch-only indicator, creation height, next address index and stored
+public addresses (including existing labels and archived flags). It
+does not unlock, generate addresses, query balances, read history, or
+submit transactions. The output is local data and may contain private
+address associations; protect it if redirected. Logs never include
+address lists. These are one-shot local-node actions, not offline
+actions; mining and session controls are rejected for them. The node
+and wallet close before returning. The address input is not modified
+and cannot alias the password, destination, lock or log files.
+`--print-config` reports only whether an address file is configured,
+not its path or contents.
 
 The [local miner protocol](MINER-PROTOCOL.md) defines the binary interface
 for the Rust CPU/OpenCL worker. Tests exercise both simulated and real child
