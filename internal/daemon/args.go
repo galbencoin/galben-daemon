@@ -1,0 +1,82 @@
+package daemon
+
+import (
+	"flag"
+	"fmt"
+	"io"
+
+	"galben.org/node"
+)
+
+type arguments struct {
+	config                     node.Config
+	help, version, printConfig bool
+}
+
+func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *flag.FlagSet, error) {
+	a := arguments{config: defaults}
+	f := flag.NewFlagSet("galbend", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	defer f.SetOutput(stderr)
+	f.Usage = func() {
+		fmt.Fprintf(f.Output(), "Usage: galbend [options]\n\nCompiled network: %s; protocol: %d\n\nOptions:\n", node.CompiledNetwork(), node.ProtocolVersion)
+		f.PrintDefaults()
+	}
+	f.BoolVar(&a.help, "help", false, "Show command-line help")
+	f.BoolVar(&a.help, "h", false, "Show command-line help")
+	f.BoolVar(&a.version, "version", false, "Show build, network and protocol version")
+	f.BoolVar(&a.printConfig, "print-config", false, "Print effective configuration as JSON without starting the node")
+
+	c := &a.config
+	f.StringVar(&c.DataDir, "data-dir", c.DataDir, "Base data directory")
+	f.Uint64Var(&c.PruneGiB, "prune-gib", c.PruneGiB, "Historical storage budget in GiB (0 or at least 5)")
+	f.Uint64Var(&c.MinFreeDiskGiB, "min-free-disk-gib", c.MinFreeDiskGiB, "Minimum free disk space in GiB (0 disables the check)")
+	f.Uint64Var(&c.DBCacheMiB, "db-cache-mib", c.DBCacheMiB, "Database cache in MiB")
+	f.BoolVar(&c.TxIndex, "tx-index", c.TxIndex, "Enable transaction index")
+	f.BoolVar(&c.AddressIndex, "address-index", c.AddressIndex, "Enable address index")
+	f.Uint64Var(&c.MempoolMiB, "mempool-mib", c.MempoolMiB, "Mempool memory budget in MiB")
+	f.IntVar(&c.Validation.MaxConcurrentBlockValidations, "max-concurrent-validations", c.Validation.MaxConcurrentBlockValidations, "Concurrent block validations")
+	f.IntVar(&c.Validation.MaxPendingBlocks, "max-pending-blocks", c.Validation.MaxPendingBlocks, "Pending blocks")
+	f.Uint64Var(&c.Validation.MaxPendingMemoryMiB, "max-pending-memory-mib", c.Validation.MaxPendingMemoryMiB, "Pending block memory budget in MiB")
+	f.IntVar(&c.Validation.SignatureWorkers, "signature-workers", c.Validation.SignatureWorkers, "Signature workers (0 selects automatically)")
+
+	p := &c.P2P
+	f.IntVar(&p.Port, "p2p-port", p.Port, "P2P TCP and UDP port")
+	f.IntVar(&p.MemoryMiB, "p2p-memory-mib", p.MemoryMiB, "P2P transfer and reconstruction memory in MiB")
+	f.IntVar(&p.UploadMiBPerSecond, "p2p-upload-mib-per-second", p.UploadMiBPerSecond, "Upload limit in MiB/s (0 disables the limit)")
+	f.IntVar(&p.DownloadMiBPerSecond, "p2p-download-mib-per-second", p.DownloadMiBPerSecond, "Download limit in MiB/s (0 disables the limit)")
+	f.IntVar(&p.MaxPeers, "p2p-max-peers", p.MaxPeers, "Total peer limit")
+	f.IntVar(&p.MaxInbound, "p2p-max-inbound", p.MaxInbound, "Inbound peer limit")
+	f.IntVar(&p.MaxOutbound, "p2p-max-outbound", p.MaxOutbound, "Outbound peer limit")
+	f.IntVar(&p.MinOutbound, "p2p-min-outbound", p.MinOutbound, "Minimum outbound peer target")
+	f.IntVar(&p.MaxPeersPerIP, "p2p-max-peers-per-ip", p.MaxPeersPerIP, "Peer limit per IP")
+	f.IntVar(&p.MaxOutboundPeersPerIPv4Subnet, "p2p-max-outbound-peers-per-ipv4-subnet", p.MaxOutboundPeersPerIPv4Subnet, "Outbound peer limit per IPv4 subnet")
+	f.IntVar(&p.MaxOutboundPeersPerIPv6Subnet, "p2p-max-outbound-peers-per-ipv6-subnet", p.MaxOutboundPeersPerIPv6Subnet, "Outbound peer limit per IPv6 subnet")
+	f.IntVar(&p.MaxKnownPeers, "p2p-max-known-peers", p.MaxKnownPeers, "Known peer limit")
+	f.IntVar(&p.MaxSyncPeers, "p2p-max-sync-peers", p.MaxSyncPeers, "Synchronization sources")
+	f.IntVar(&p.MaxConcurrentBlockDownloads, "p2p-max-concurrent-block-downloads", p.MaxConcurrentBlockDownloads, "Concurrent block downloads")
+	f.IntVar(&p.MaxPendingHeaders, "p2p-max-pending-headers", p.MaxPendingHeaders, "Pending headers")
+	f.IntVar(&p.MaxRequestRetries, "p2p-max-request-retries", p.MaxRequestRetries, "Request retries")
+	f.IntVar(&p.HeadersTimeoutSeconds, "p2p-headers-timeout-seconds", p.HeadersTimeoutSeconds, "Header request timeout in seconds")
+	f.IntVar(&p.BlockDownloadIdleTimeoutSeconds, "p2p-block-download-idle-timeout-seconds", p.BlockDownloadIdleTimeoutSeconds, "Block download idle timeout in seconds")
+	f.IntVar(&p.BlockDownloadTimeoutSeconds, "p2p-block-download-timeout-seconds", p.BlockDownloadTimeoutSeconds, "Block download timeout in seconds")
+	f.BoolVar(&p.MempoolSync, "p2p-mempool-sync", p.MempoolSync, "Enable mempool synchronization")
+	f.IntVar(&p.MempoolSyncPeers, "p2p-mempool-sync-peers", p.MempoolSyncPeers, "Mempool synchronization peers")
+	f.IntVar(&p.MempoolSyncIntervalSeconds, "p2p-mempool-sync-interval-seconds", p.MempoolSyncIntervalSeconds, "Mempool synchronization interval in seconds")
+	f.IntVar(&p.MaxConcurrentTxRequests, "p2p-max-concurrent-tx-requests", p.MaxConcurrentTxRequests, "Concurrent transaction requests")
+	f.IntVar(&p.TransactionTimeoutSeconds, "p2p-transaction-timeout-seconds", p.TransactionTimeoutSeconds, "Transaction request timeout in seconds")
+
+	if err := f.Parse(args); err != nil {
+		return a, f, err
+	}
+	if f.NArg() != 0 {
+		return a, f, fmt.Errorf("unexpected argument %q", f.Arg(0))
+	}
+	if a.help && (a.version || a.printConfig) || a.version && a.printConfig {
+		return a, f, fmt.Errorf("help, version and print-config are mutually exclusive")
+	}
+	if err := a.config.Validate(); err != nil {
+		return a, f, fmt.Errorf("invalid configuration: %w", err)
+	}
+	return a, f, nil
+}

@@ -1,0 +1,131 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"galben.org/node"
+)
+
+func TestAllOperationalFlags(t *testing.T) {
+	defaults, err := node.DefaultConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "data with spaces")
+	args := []string{
+		"--data-dir", dir, "--prune-gib=5", "--min-free-disk-gib=0", "--db-cache-mib=32",
+		"--tx-index", "--address-index", "--mempool-mib=128", "--max-concurrent-validations=3",
+		"--max-pending-blocks=64", "--max-pending-memory-mib=256", "--signature-workers=4",
+		"--p2p-port=28445", "--p2p-memory-mib=600", "--p2p-upload-mib-per-second=8",
+		"--p2p-download-mib-per-second=16", "--p2p-max-peers=90", "--p2p-max-inbound=51",
+		"--p2p-max-outbound=23", "--p2p-min-outbound=11", "--p2p-max-peers-per-ip=3",
+		"--p2p-max-outbound-peers-per-ipv4-subnet=4", "--p2p-max-outbound-peers-per-ipv6-subnet=5",
+		"--p2p-max-known-peers=800", "--p2p-max-sync-peers=6", "--p2p-max-concurrent-block-downloads=7",
+		"--p2p-max-pending-headers=900", "--p2p-max-request-retries=9", "--p2p-headers-timeout-seconds=20",
+		"--p2p-block-download-idle-timeout-seconds=40", "--p2p-block-download-timeout-seconds=800",
+		"--p2p-mempool-sync=false", "--p2p-mempool-sync-peers=12", "--p2p-mempool-sync-interval-seconds=660",
+		"--p2p-max-concurrent-tx-requests=13", "--p2p-transaction-timeout-seconds=15",
+	}
+	a, _, err := parse(args, defaults, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := defaults
+	want.DataDir, want.PruneGiB, want.MinFreeDiskGiB, want.DBCacheMiB, want.MempoolMiB = dir, 5, 0, 32, 128
+	want.TxIndex, want.AddressIndex = true, true
+	want.Validation = node.ValidationConfig{MaxConcurrentBlockValidations: 3, MaxPendingBlocks: 64, MaxPendingMemoryMiB: 256, SignatureWorkers: 4}
+	want.P2P = node.P2PConfig{
+		Port: 28445, MemoryMiB: 600, UploadMiBPerSecond: 8, DownloadMiBPerSecond: 16,
+		MaxPeers: 90, MaxInbound: 51, MaxOutbound: 23, MinOutbound: 11, MaxPeersPerIP: 3,
+		MaxOutboundPeersPerIPv4Subnet: 4, MaxOutboundPeersPerIPv6Subnet: 5, MaxKnownPeers: 800,
+		MaxSyncPeers: 6, MaxConcurrentBlockDownloads: 7, MaxPendingHeaders: 900, MaxRequestRetries: 9,
+		HeadersTimeoutSeconds: 20, BlockDownloadIdleTimeoutSeconds: 40, BlockDownloadTimeoutSeconds: 800,
+		MempoolSync: false, MempoolSyncPeers: 12, MempoolSyncIntervalSeconds: 660,
+		MaxConcurrentTxRequests: 13, TransactionTimeoutSeconds: 15,
+	}
+	if a.config != want {
+		t.Fatal(a.config, want)
+	}
+	a, _, err = parse(nil, defaults, &bytes.Buffer{})
+	if err != nil || a.config != defaults {
+		t.Fatal(a, err)
+	}
+}
+
+func TestInformationalActions(t *testing.T) {
+	t.Setenv("GALBEN_P2P_PORT", "invalid")
+	t.Setenv("GALBEN_DATA_DIR", "ignored")
+	t.Setenv("GALBEN_PASSWORD", "never-print-this-secret")
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	dir := filepath.Join(t.TempDir(), "not-created")
+	port := l.Addr().(*net.TCPAddr).Port
+	for _, action := range []string{"--help", "-h", "--version", "--print-config"} {
+		t.Run(action, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			args := []string{action, "--data-dir", dir, fmt.Sprintf("--p2p-port=%d", port)}
+			if code := Run(context.Background(), args, &out, &stderr); code != ExitSuccess || stderr.Len() != 0 {
+				t.Fatal(code, out.String(), stderr.String())
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatal("informational command created data", err)
+			}
+			if strings.Contains(out.String(), "never-print-this-secret") {
+				t.Fatal("secret disclosed")
+			}
+			switch action {
+			case "--help", "-h":
+				if !strings.Contains(out.String(), "p2p-port") || !strings.Contains(out.String(), node.CompiledNetwork()) ||
+					strings.Contains(out.String(), "mining-refresh-seconds") || strings.Contains(out.String(), "log-level") {
+					t.Fatal(out.String())
+				}
+			case "--version":
+				if !strings.Contains(out.String(), fmt.Sprintf("network=%s protocol=%d", node.CompiledNetwork(), node.ProtocolVersion)) {
+					t.Fatal(out.String())
+				}
+			case "--print-config":
+				var d effectiveConfig
+				if err := json.Unmarshal(out.Bytes(), &d); err != nil || d.Network != node.CompiledNetwork() ||
+					d.ProtocolVersion != node.ProtocolVersion || d.Config.P2P.Port != port || d.Config.DataDir != dir {
+					t.Fatal(d, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	tests := [][]string{
+		{"--unknown"}, {"unexpected"}, {"--p2p-port"}, {"--p2p-port=0"}, {"--p2p-port=65536"},
+		{"--p2p-port=-1"}, {"--prune-gib=4"}, {"--db-cache-mib=0"}, {"--mempool-mib=18446744073709551615"},
+		{"--max-pending-memory-mib=18446744073709551616"}, {"--signature-workers=-1"},
+		{"--p2p-max-peers=5"}, {"--p2p-block-download-timeout-seconds=1"}, {"--p2p-mempool-sync=bad"},
+		{"--help", "--version"}, {"--version", "--print-config"}, {"--print-config", "--p2p-port=0"},
+		{"--mining-refresh-seconds=15"}, {"--p2p-local-only"}, {"--p2p-bootstrap=x"}, {"--log-level=info"},
+		{"--wallet"}, {"--mining"}, {"--rpc"}, {"--test-base-difficulty=2"},
+	}
+	for _, args := range tests {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "not-created")
+			var out, stderr bytes.Buffer
+			code := Run(context.Background(), append([]string{"--data-dir", dir}, args...), &out, &stderr)
+			if code != ExitUsage || out.Len() != 0 || stderr.Len() == 0 {
+				t.Fatal(code, out.String(), stderr.String())
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatal("usage error created data", err)
+			}
+		})
+	}
+}
