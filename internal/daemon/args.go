@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"io"
 
+	"galben.org/daemon/internal/logging"
 	"galben.org/node"
 )
 
 type arguments struct {
 	config                     node.Config
+	logLevel, logFormat        string
 	help, version, printConfig bool
 }
 
 func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *flag.FlagSet, error) {
-	a := arguments{config: defaults}
+	a := arguments{config: defaults, logLevel: "warn", logFormat: "text"}
 	f := flag.NewFlagSet("galbend", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	defer f.SetOutput(stderr)
@@ -26,6 +28,9 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	f.BoolVar(&a.help, "h", false, "Show command-line help")
 	f.BoolVar(&a.version, "version", false, "Show build, network and protocol version")
 	f.BoolVar(&a.printConfig, "print-config", false, "Print effective configuration as JSON without starting the node")
+
+	f.StringVar(&a.logLevel, "log-level", a.logLevel, "Diagnostic level: error, warn, info or debug")
+	f.StringVar(&a.logFormat, "log-format", a.logFormat, "Diagnostic format: text or json")
 
 	c := &a.config
 	f.StringVar(&c.DataDir, "data-dir", c.DataDir, "Base data directory")
@@ -77,6 +82,9 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	}
 	if err := a.config.Validate(); err != nil {
 		return a, f, fmt.Errorf("invalid configuration: %w", err)
+	}
+	if err := logging.Validate(a.logLevel, a.logFormat); err != nil {
+		return a, f, err
 	}
 	return a, f, nil
 }

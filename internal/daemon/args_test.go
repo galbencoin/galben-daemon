@@ -87,7 +87,7 @@ func TestInformationalActions(t *testing.T) {
 			switch action {
 			case "--help", "-h":
 				if !strings.Contains(out.String(), "p2p-port") || !strings.Contains(out.String(), node.CompiledNetwork()) ||
-					strings.Contains(out.String(), "mining-refresh-seconds") || strings.Contains(out.String(), "log-level") {
+					strings.Contains(out.String(), "mining-refresh-seconds") || !strings.Contains(out.String(), "log-level") || !strings.Contains(out.String(), "log-format") {
 					t.Fatal(out.String())
 				}
 			case "--version":
@@ -97,7 +97,7 @@ func TestInformationalActions(t *testing.T) {
 			case "--print-config":
 				var d effectiveConfig
 				if err := json.Unmarshal(out.Bytes(), &d); err != nil || d.Network != node.CompiledNetwork() ||
-					d.ProtocolVersion != node.ProtocolVersion || d.Config.P2P.Port != port || d.Config.DataDir != dir {
+					d.ProtocolVersion != node.ProtocolVersion || d.Config.P2P.Port != port || d.Config.DataDir != dir || d.LogLevel != "warn" || d.LogFormat != "text" {
 					t.Fatal(d, err)
 				}
 			}
@@ -112,7 +112,7 @@ func TestUsageErrors(t *testing.T) {
 		{"--max-pending-memory-mib=18446744073709551616"}, {"--signature-workers=-1"},
 		{"--p2p-max-peers=5"}, {"--p2p-block-download-timeout-seconds=1"}, {"--p2p-mempool-sync=bad"},
 		{"--help", "--version"}, {"--version", "--print-config"}, {"--print-config", "--p2p-port=0"},
-		{"--mining-refresh-seconds=15"}, {"--p2p-local-only"}, {"--p2p-bootstrap=x"}, {"--log-level=info"},
+		{"--mining-refresh-seconds=15"}, {"--p2p-local-only"}, {"--p2p-bootstrap=x"}, {"--log-level=trace"}, {"--log-format=yaml"},
 		{"--wallet"}, {"--mining"}, {"--rpc"}, {"--test-base-difficulty=2"},
 	}
 	for _, args := range tests {

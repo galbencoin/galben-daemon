@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"strings"
+	"syscall"
 
+	"galben.org/daemon/internal/logging"
 	"galben.org/node"
 )
 
@@ -19,9 +22,10 @@ const (
 )
 
 type effectiveConfig struct {
-	Network         string
-	ProtocolVersion int
-	Config          node.Config
+	Network             string
+	ProtocolVersion     int
+	Config              node.Config
+	LogLevel, LogFormat string
 }
 
 func buildVersion() string {
@@ -36,14 +40,21 @@ func buildVersion() string {
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defaults, err := node.DefaultConfig()
 	if err != nil {
-		fmt.Fprintln(stderr, "configuration defaults:", err)
+		logging.New(stderr, "warn", "text").With("component", "daemon").Error("Configuration defaults failed")
 		return ExitOperational
 	}
 	a, flags, err := parse(args, defaults, stderr)
 	if err != nil {
-		fmt.Fprintln(stderr, "galbend:", err)
+		message := "Invalid arguments or configuration; see --help"
+		if logErr := logging.Validate(a.logLevel, a.logFormat); logErr != nil {
+			message = logErr.Error()
+		}
+		logging.New(stderr, "error", a.logFormat).With("component", "daemon").Error(message)
 		return ExitUsage
 	}
+	logger, closeLogs := logging.Stream(stderr, a.logLevel, a.logFormat)
+	defer closeLogs()
+	log := logger.With("component", "daemon")
 	switch {
 	case a.help:
 		flags.SetOutput(stdout)
@@ -51,15 +62,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitSuccess
 	case a.version:
 		if _, err := fmt.Fprintf(stdout, "galbend %s network=%s protocol=%d\n", buildVersion(), node.CompiledNetwork(), node.ProtocolVersion); err != nil {
-			fmt.Fprintln(stderr, "write version:", err)
+			log.Error("Write version failed")
 			return ExitOperational
 		}
 		return ExitSuccess
 	case a.printConfig:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(effectiveConfig{Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config}); err != nil {
-			fmt.Fprintln(stderr, "write configuration:", err)
+		if err := enc.Encode(effectiveConfig{Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, LogLevel: a.logLevel, LogFormat: a.logFormat}); err != nil {
+			log.Error("Write configuration failed")
 			return ExitOperational
 		}
 		return ExitSuccess
@@ -67,19 +78,26 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if ctx.Err() != nil {
 		return ExitSuccess
 	}
-	n, err := node.Open(ctx, a.config, nil)
+	restore := logging.Dependencies(logger, a.logLevel)
+	defer restore()
+	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
+	n, err := node.OpenWithLogger(ctx, a.config, nil, logger)
 	if err != nil {
 		if ctx.Err() != nil && onlyCancellation(err, ctx.Err()) {
 			return ExitSuccess
 		}
-		fmt.Fprintln(stderr, "open node:", err)
+		log.Error("Open node failed", "reason", startupReason(err))
 		return ExitOperational
 	}
+	d := n.Diagnostics()
+	log.Info("Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State)
 	<-ctx.Done()
+	log.Info("Closing node")
 	if err := n.Close(); err != nil {
-		fmt.Fprintln(stderr, "close node:", err)
+		log.Error("Close node failed")
 		return ExitOperational
 	}
+	log.Info("Node closed")
 	return ExitSuccess
 }
 
@@ -104,4 +122,25 @@ func onlyCancellation(err, cause error) bool {
 		return onlyCancellation(inner, cause)
 	}
 	return false
+}
+
+// Do not emit arbitrary errors: they may include supplied paths or secrets.
+func startupReason(err error) string {
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		return "address already in use"
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+		return "permission denied"
+	case errors.Is(err, syscall.ENOSPC):
+		return "no space left on device"
+	}
+	if strings.HasPrefix(err.Error(), "lock node directory ") {
+		return "node directory lock failed"
+	}
+	switch err.Error() {
+	case "mainnet genesis block hash is not configured", "invalid mainnet genesis block hash length",
+		"mainnet startup requires an approved genesis and calibrated difficulty":
+		return err.Error()
+	}
+	return "node initialization failed"
 }

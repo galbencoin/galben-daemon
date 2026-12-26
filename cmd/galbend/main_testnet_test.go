@@ -5,12 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -32,9 +34,9 @@ func TestSignals(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonSignalWorker$")
-			cmd.Env = append(os.Environ(), "GALBEN_TEST_DAEMON_DIR="+dir, "GALBEN_TEST_DAEMON_PORT="+strconv.Itoa(port))
-			var output bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &output, &output
+			cmd.Env = append(os.Environ(), "GALBEN_TEST_DAEMON_DIR="+dir, "GALBEN_TEST_DAEMON_PORT="+strconv.Itoa(port), "GOLOG_LOG_LEVEL=debug", "GOLOG_OUTPUT=stdout")
+			var output, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &stderr
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -75,6 +77,15 @@ func TestSignals(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("child did not close after signal")
 			}
+			for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var row struct{ Component, Level string }
+				if err := json.Unmarshal([]byte(line), &row); err != nil || row.Component == "" || row.Level == "DEBUG" || row.Level == "INFO" {
+					t.Fatal(line, err)
+				}
+			}
 		})
 	}
 }
@@ -84,7 +95,7 @@ func TestDaemonSignalWorker(t *testing.T) {
 	if dir == "" {
 		t.Skip("subprocess only")
 	}
-	os.Args = []string{"galbend", "--data-dir", dir, "--p2p-port", os.Getenv("GALBEN_TEST_DAEMON_PORT"), "--min-free-disk-gib=0", "--db-cache-mib=4"}
+	os.Args = []string{"galbend", "--data-dir", dir, "--p2p-port", os.Getenv("GALBEN_TEST_DAEMON_PORT"), "--min-free-disk-gib=0", "--db-cache-mib=4", "--log-format=json"}
 	if code := run(); code != 0 {
 		t.Fatal("daemon exit code", code)
 	}

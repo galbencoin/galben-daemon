@@ -45,6 +45,15 @@ Boolean options accept `--name` or `--name=false`. The configuration command
 prints JSON containing the compiled network, protocol version and public
 node settings, with no key or credential data.
 
+Diagnostics use stderr, with `--log-level warn` and `--log-format text`
+by default. Levels are `error`, `warn`, `info` and `debug`; formats are
+`text` and `json`. JSON emits one object per line with UTC timestamps and
+a component. Use `--log-level info` for startup, identity, listen addresses,
+height, state, accepted peers and shutdown; debug adds disconnect and retry
+diagnostics. Dependency payloads and arbitrary errors are not exported to
+avoid leaking credentials or local data. Effective configuration includes
+both logging options.
+
 The node runs in the foreground. SIGINT and SIGTERM initiate shutdown and
 the process waits for the node to close. Exit codes:
 
@@ -53,7 +62,7 @@ the process waits for the node to close. Exit codes:
 - 2: invalid arguments or configuration.
 
 The P2P service currently listens on the existing default interfaces.
-Logging controls, local-only mode, bootstrap arguments, discovery options
+Local-only mode, bootstrap arguments, discovery options
 and mining (including mining refresh arguments) are not implemented here.
 
 ## License
