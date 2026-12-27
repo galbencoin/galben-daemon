@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	galben.org/node v0.0.0
+	galben.org/rpc v0.0.0
 	galben.org/wallet v0.0.0
 )
 

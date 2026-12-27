@@ -17,7 +17,7 @@ const (
 	maxWatchAddresses      = 4096
 )
 
-var errWalletFileConflict = errors.New("wallet, lock, password, recovery and address files must be distinct")
+var errWalletFileConflict = errors.New("wallet, lock and input/output files must be distinct")
 
 // Provisioning requires new destinations. The wallet package also commits
 // with a no-replace link, so concurrent creation cannot overwrite a wallet.
@@ -51,6 +51,27 @@ func checkWalletProvisioning(m modeOptions) error {
 		input = m.walletAddressesFile
 	}
 	paths := []string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile, input}
+	if err := checkDistinctWalletFiles(paths); err != nil {
+		return err
+	}
+	if err := newWalletDestination(m.walletFile); err != nil {
+		return err
+	}
+	// Do not open an existing symlink or non-regular lock file.
+	if _, err := privateWalletFile(m.walletFile + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := privateWalletFile(m.walletPasswordFile); err != nil {
+		return err
+	}
+	if m.walletAction == "create" {
+		return newWalletDestination(m.walletRecoveryFile)
+	}
+	_, err := privateWalletFile(input)
+	return err
+}
+
+func checkDistinctWalletFiles(paths []string) error {
 	names := make(map[string]bool)
 	var files []os.FileInfo
 	for _, path := range paths {
@@ -82,34 +103,24 @@ func checkWalletProvisioning(m modeOptions) error {
 			return err
 		}
 	}
-	if err := newWalletDestination(m.walletFile); err != nil {
-		return err
-	}
-	// Do not open an existing symlink or non-regular lock file.
-	if _, err := privateWalletFile(m.walletFile + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if _, err := privateWalletFile(m.walletPasswordFile); err != nil {
-		return err
-	}
-	if m.walletAction == "create" {
-		return newWalletDestination(m.walletRecoveryFile)
-	}
-	_, err := privateWalletFile(input)
-	return err
+	return nil
 }
 
 // Save the recovery phrase before committing the encrypted wallet. Publish
 // it atomically without replacement, and synchronize it and its directory.
 // If publication succeeds but a subsequent step fails, retain the phrase.
 func saveWalletRecovery(path, phrase string) (bool, error) {
+	return savePrivateWalletOutput(path, ".galbend-recovery-*", func(f *os.File) error { _, err := f.WriteString(phrase); return err })
+}
+
+func savePrivateWalletOutput(path, pattern string, write func(*os.File) error) (bool, error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".galbend-recovery-*")
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return false, err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.WriteString(phrase); err == nil {
+	if err = write(f); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -131,9 +142,6 @@ func saveWalletRecovery(path, phrase string) (bool, error) {
 }
 
 func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, error) {
-	if err := checkWalletProvisioning(m); err != nil {
-		return nil, false, err
-	}
 	backend, err := n.WalletBackend()
 	if err != nil {
 		return nil, false, err
@@ -142,12 +150,18 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 	if err != nil {
 		return nil, false, err
 	}
+	return provisionWallet(m, wallet.Config{Network: tip.Network, Backend: backend}, tip.Height)
+}
+
+func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.Wallet, bool, error) {
+	if err := checkWalletProvisioning(m); err != nil {
+		return nil, false, err
+	}
 	password, err := readWalletPassword(m.walletPasswordFile, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	defer clear(password)
-	cfg := wallet.Config{Network: tip.Network, Backend: backend}
 	if m.walletAction == "create-watch-only" {
 		addresses, err := readWatchAddresses(m.walletAddressesFile)
 		if err != nil {
@@ -157,7 +171,7 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 		return w, false, err
 	}
 	if m.walletAction == "create" {
-		cfg.CreationHeight = tip.Height
+		cfg.CreationHeight = height
 		phrase, err := wallet.GenerateMnemonic()
 		if err != nil {
 			return nil, false, err

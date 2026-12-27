@@ -23,9 +23,9 @@ func TestServiceModes(t *testing.T) {
 		{"node with wallet missing files", []string{"--wallet"}, "Local wallet requires"},
 		{"mining node", []string{"--mining", "--mining-address", "private-marker"}, "valid --mining-address"},
 		{"wallet and mining missing files", []string{"--wallet", "--mining", "--mining-address", "private-marker"}, "Local wallet requires"},
-		{"offline wallet", []string{"--node=false", "--wallet", "--offline"}, "Wallet service is unavailable"},
+		{"offline wallet missing files", []string{"--node=false", "--wallet", "--offline"}, "Local wallet requires"},
 		{"remote wallet", []string{"--node=false", "--wallet", "--remote-node", remote}, "Wallet service is unavailable"},
-		{"node with RPC", []string{"--rpc"}, "RPC service is unavailable"},
+		{"node with RPC", []string{"--rpc"}, "RPC requires --rpc-socket"},
 		{"dedicated bootstrap", []string{"--bootstrap-only"}, "separate bootstrap project"},
 		{"explicit defaults", []string{"--node=true", "--wallet=false", "--mining=false", "--rpc=false"}, ""},
 		{"empty", []string{"--node=false"}, "At least one service"},
@@ -42,7 +42,7 @@ func TestServiceModes(t *testing.T) {
 		{"orphan payout", []string{"--mining-address=private-marker"}, "requires --mining"},
 		{"orphan P2P", []string{"--node=false", "--wallet", "--offline", "--p2p-port=28444"}, "Node options require"},
 		{"orphan index", []string{"--node=false", "--wallet", "--offline", "--tx-index=false"}, "Node options require"},
-		{"configuration", []string{"--print-config", "--rpc"}, "RPC service is unavailable"},
+		{"configuration", []string{"--print-config", "--rpc"}, "RPC requires --rpc-socket"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

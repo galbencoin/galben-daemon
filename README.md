@@ -21,8 +21,9 @@ versions. Their provisional dependencies are `v0.0.0`. In a temporary
 workspace that contains all Galben modules, from the common repository root:
 
 ```sh
-go work use ./galben-daemon
+go work use ./galben-daemon ./galben-rpc
 go work edit -replace=galben.org/node@v0.0.0=./galben-node
+go work edit -replace=galben.org/rpc@v0.0.0=./galben-rpc
 go work edit -replace=galben.org/node/internal/p2p/service@v0.0.0=./galben-p2p-service
 ```
 
@@ -47,8 +48,8 @@ node settings, with no key or credential data.
 
 ### Service selection
 
-The runnable combinations are the full node, with optional mining and an
-existing local wallet. The following command makes all four defaults
+The runnable combinations are the full node, with optional mining and a
+local wallet and local RPC, and one-shot offline wallet actions. The following command makes all four defaults
 explicit:
 
 ```sh
@@ -56,7 +57,7 @@ explicit:
 ```
 
 Check the `Services` object in `--print-config` for the effective switches.
-RPC, offline wallets and remote wallets remain unavailable.
+Remote wallets remain unavailable. Local RPC is disabled by default.
 Requesting an unavailable service returns exit code 2 before opening the
 log file, data directory or network. The daemon never falls back to running
 a node after rejecting a requested mode.
@@ -69,7 +70,28 @@ Mining requires a local node to supply jobs. Mining options require
 These checks validate requests before starting any services. An existing
 local wallet requires `--wallet-file` and `--wallet-password-file`, which
 are rejected without `--wallet`. The daemon does not yet connect to a
-remote wallet endpoint or listen for RPC.
+remote wallet endpoint.
+
+### Local RPC
+
+Enable RPC only with a running local node, on a POSIX system:
+
+```sh
+./galbend-testnet --rpc --rpc-socket /private/galben/rpc.sock \
+  --rpc-credentials-file /private/galben/rpc-credentials.json
+```
+
+Create the private socket directory (mode 0700) and credentials file
+(mode 0600) beforehand. The socket path must not exist. Use separate random
+tokens for read, stop, mining and wallet access. RPC options require
+`--rpc`; RPC cannot accompany offline or one-shot wallet actions.
+`--print-config` reports only whether RPC paths are set, not their values.
+Invalid credential files prevent node startup. The server does not open a
+TCP port. The authorized stop operation closes RPC before wallet and node.
+See `galben-rpc/README.md` in the sibling repository for the v1 wire
+contract, access model, limits and errors. See the sibling
+`galben-cli/README.md` for the independent local client. No remote wallet
+backend is included.
 
 ### Open and close a local wallet
 
@@ -111,7 +133,8 @@ wallet remains locked unless explicitly unlocked.
 Both operations use the running local node's actual ChainID and genesis.
 They are one-shot actions: the daemon starts the local node, provisions
 the wallet in locked mode, closes the wallet and node, then exits. They
-are not offline operations and cannot be combined with mining.
+cannot be combined with mining. Offline provisioning uses the same files and
+checks with the compiled identity instead of a live ledger; see below.
 
 Create a wallet at a new path and a new private recovery file:
 
@@ -229,12 +252,171 @@ public addresses (including existing labels and archived flags). It
 does not unlock, generate addresses, query balances, read history, or
 submit transactions. The output is local data and may contain private
 address associations; protect it if redirected. Logs never include
-address lists. These are one-shot local-node actions, not offline
-actions; mining and session controls are rejected for them. The node
-and wallet close before returning. The address input is not modified
+address lists. These are one-shot actions; mining and session controls are rejected for
+them. The wallet and, when present, the node close before returning. The address input is not modified
 and cannot alias the password, destination, lock or log files.
 `--print-config` reports only whether an address file is configured,
 not its path or contents.
+
+### Local balance, history and pending transactions
+
+Use the same local data directory and network as the wallet. Both
+transaction and address indexes must be enabled; a missing index is an
+error even for an empty wallet. These actions work with an ordinary
+locked wallet or a watch-only wallet and do not unlock signing keys.
+
+```sh
+./galbend-testnet --wallet --wallet-action balance --tx-index --address-index \
+  --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password
+
+./galbend-testnet --wallet --wallet-action history --tx-index --address-index \
+  --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password \
+  --wallet-history-offset 0 --wallet-history-limit 100
+
+./galbend-testnet --wallet --wallet-action pending --tx-index --address-index \
+  --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password
+```
+
+Balance aggregates all stored addresses (including archived ones), or
+use `--wallet-address` for a single owned address. Amounts in JSON are
+exact decimal GLB strings. Total is confirmed available + locked +
+immature; spendable excludes unresolved outgoing reservations.
+Queries synchronize the encrypted wallet cache before returning a tip,
+balance or paginated records. History includes retained indexed
+movements and previously cached records; a pruned node cannot supply
+missing historical bodies. Pending includes observed local mempool
+transactions and unresolved local plans (prepared, signed, pending,
+rejected or orphaned). Prepared plans do not reserve funds. Confirmed,
+expired and replaced records are not in the pending view. Pagination
+uses offsets (default 0) and limits (default 100, maximum 1000) after
+filtering, with unconfirmed records first and newest heights first.
+Pages are snapshots, not a cursor across a changing chain or mempool.
+Raw signed bytes are omitted. Query output may reveal private address
+associations; protect it when redirected. No transfer is created or
+broadcast by these actions.
+
+### Local stake authorization
+
+Stake deposits have a block-specific signature. Explicitly prepare a
+private JSON request file (0600) with these string fields:
+
+| Field | Value |
+| --- | --- |
+| `ChainID` | Current network chain ID, 32 bytes in hex |
+| `Genesis` | Current genesis, 64 bytes in hex |
+| `Parent` | Current active tip hash, 64 bytes in hex |
+| `Producer` | Intended block producer's public key in hex |
+| `Source` | Canonical owned source address |
+| `Amount` | Exact positive decimal GLB string |
+| `Fee` | Exact decimal GLB string within protocol fee limits |
+
+```sh
+./galbend-testnet --wallet --wallet-action stake-authorize \
+  --tx-index --address-index --wallet-file /private/existing.wallet \
+  --wallet-password-file /private/wallet-password \
+  --wallet-stake-request-file /private/stake-request.json \
+  --wallet-stake-output-file /private/signed-stake.bin
+```
+
+The request must match the live network and tip. The daemon synchronizes
+the cache, authenticates, signs through the wallet, locks again and
+publishes the binary transaction to a new private file without
+replacement. The same source/parent/producer cannot be authorized with
+conflicting terms. A watch-only wallet cannot sign. Cancellation or a
+tip change fails the action; a grant already saved by the wallet may
+remain, even if no output was published. Identical terms can be retried
+with a new destination while the parent remains current. A published
+file may remain after a directory synchronization failure. Do not use
+a stale authorization for a different parent or producer.
+
+Optionally pass `--wallet-stake-policy-file` pointing to a private JSON
+file with `SourceAddress`, `AllowedProducers` (array of 1–16 public keys
+in hex), decimal strings `MaximumStake`, `MaximumFee`,
+`MinimumRemainingBalance`, and RFC3339 `ExpiresAt` (future, within
+3600 seconds). The daemon uses the library's staking-only mode instead
+of a general unlock and enforces the policy for this one request.
+The policy is not a persistent or unattended mining authorization.
+The daemon does not submit the stake to the mempool or supply it to a
+miner automatically. The caller must separately coordinate the
+matching block producer and parent. Stake authorization is not exposed through RPC; no remote wallet is provided.
+
+Use trusted directories; request, policy, password, wallet, lock and
+output cannot alias each other or the configured log. The new binary
+file is published with 0600 permissions. JSON input files are bounded
+at 128 KiB and unknown, duplicate or trailing fields/values are rejected.
+These actions are one-shot and cannot run together with mining or
+session controls; print-config only reports the presence of private
+input/output paths and address selection, plus pagination parameters,
+without opening those files.
+
+### Offline wallet operations
+
+Use `--node=false --wallet --offline` and select an explicit one-shot
+`--wallet-action`. The wallet uses the compiled ChainID and configured
+genesis hash, not a user-provided or fabricated chain identity. It has no
+backend: no node data directory is opened, no ledger is started, and no
+P2P transport is started. Testnet uses the same identity as the online
+node. The supplied mainnet has no configured genesis hash and fails
+closed; do not override it or invent one. POSIX file permissions and the
+private password/recovery workflow remain required.
+
+```sh
+./galbend-testnet --node=false --wallet --offline --wallet-action create \
+  --wallet-file /private/new.wallet --wallet-password-file /private/wallet-password \
+  --wallet-recovery-file /private/recovery
+
+./galbend-testnet --node=false --wallet --offline --wallet-action restore \
+  --wallet-file /private/restored.wallet --wallet-password-file /private/wallet-password \
+  --wallet-recovery-file /private/recovery
+
+./galbend-testnet --node=false --wallet --offline --wallet-action new-address \
+  --wallet-file /private/restored.wallet --wallet-password-file /private/wallet-password
+
+./galbend-testnet --node=false --wallet --offline --wallet-action history \
+  --wallet-file /private/restored.wallet --wallet-password-file /private/wallet-password \
+  --wallet-history-offset 0 --wallet-history-limit 100
+```
+
+| Action | Offline behavior |
+| --- | --- |
+| create, restore, create-watch-only | Provision encrypted wallet, return public metadata/addresses, creation height 0 (unknown live height). Restore recovers index 0, not discovery. |
+| inspect | Read existing public metadata and addresses without changing the encrypted wallet. |
+| new-address | Reauthenticate, derive and persist the next address locally, lock again, return the public entry. Watch-only is denied. |
+| history | Read previously cached records, without synchronization or modifying the encrypted wallet. |
+| balance, pending, stake-authorize | Rejected: require live ledger/mempool or current parent and producer. |
+| open, mining, RPC, remote wallet and session controls | Not supported in offline mode. |
+
+Cached history has `Offline: true`, `Current: false`, `Scope: "cached-only"`
+and `CachedHeight` from the stored wallet. Height zero may mean never
+synchronized. Record status and confirmations are as of the cached
+height and can be stale owing to reorganization, pruning, expiry or
+mempool changes. The response has no current tip or confirmed/available
+balance and does not attest that pending transactions are still in the
+mempool. No indexes are required for offline history. The cache is not
+a substitute for a synchronized balance.
+
+There is no offline transfer preparation, signing/import or broadcast
+command in this delivery. A prepared payment would need an authenticated
+network/genesis and tip/height, owned source(s), actual spendable funds
+including outgoing reservations, recipient addresses and exact amounts
+and fee, the source's last transaction timestamp, a fresh timestamp and
+valid-until height. A genesis withdrawal additionally needs the issuance
+ID and current reserve; stake needs a current parent and producer key.
+These facts must be obtained from a trusted live ledger and reviewed;
+they cannot be inferred from cached history. Existing wallet plans are
+bound to their owner and tip and signing/broadcast rechecks the backend.
+Do not emulate a live backend using stale values. No offline plan
+exchange format or broadcast service is introduced.
+
+Each offline action opens and closes the wallet, with no foreground
+unlock/session. If a creation or derivation is committed and output
+subsequently fails or is interrupted, inspect the wallet before retrying;
+do not assume the file or address was not created. Protect public
+address associations and any redirected JSON. `--print-config` reports
+`WalletOffline` without accessing wallet files or opening a node.
 
 The [local miner protocol](MINER-PROTOCOL.md) defines the binary interface
 for the Rust CPU/OpenCL worker. Tests exercise both simulated and real child

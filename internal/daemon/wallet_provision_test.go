@@ -38,7 +38,7 @@ func TestWalletProvisionConfiguration(t *testing.T) {
 		{[]string{"--wallet-recovery-file=private-marker"}, "requires wallet action"},
 		{[]string{"--wallet-action=create", "--wallet-recovery-file=private-marker", "--mining"}, "cannot run with mining"},
 		{[]string{"--wallet=false", "--wallet-action=create"}, "require --wallet"},
-		{[]string{"--wallet-action=restore", "--wallet-recovery-file=private-marker", "--node=false", "--offline"}, "unavailable without a local node"},
+		{[]string{"--wallet-action=restore", "--wallet-recovery-file=private-marker", "--node=false", "--offline", "--mining"}, "job provider"},
 	} {
 		var out, stderr bytes.Buffer
 		args := append(append([]string{}, base...), tc.extra...)

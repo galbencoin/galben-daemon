@@ -15,6 +15,7 @@ import (
 
 	"galben.org/daemon/internal/logging"
 	"galben.org/node"
+	"galben.org/rpc"
 	"galben.org/wallet"
 )
 
@@ -25,27 +26,36 @@ const (
 )
 
 type effectiveConfig struct {
-	Services                 services
-	Network                  string
-	ProtocolVersion          int
-	Config                   node.Config
-	P2PBootstrap             []string
-	P2PMDNS                  bool
-	WalletFile               string
-	WalletPasswordFileSet    bool
-	WalletAction             string
-	WalletRecoveryFileSet    bool
-	WalletAddressesFileSet   bool
-	WalletUnlockSeconds      uint64
-	WalletControlSignals     bool
-	MinerPath, MiningAddress string
-	MinerBackend             string
-	MinerDevice              string
-	MinerThreads             uint64
-	MiningAllowOffline       bool
-	LogLevel, LogFormat      string
-	TestnetConsensus         *node.TestnetConsensus `json:",omitempty"`
-	TestnetRules             *node.TestnetRules     `json:",omitempty"`
+	Services                  services
+	Network                   string
+	ProtocolVersion           int
+	Config                    node.Config
+	P2PBootstrap              []string
+	P2PMDNS                   bool
+	WalletFile                string
+	WalletPasswordFileSet     bool
+	WalletAction              string
+	WalletOffline             bool
+	RPCSocketSet              bool
+	RPCCredentialsFileSet     bool
+	WalletRecoveryFileSet     bool
+	WalletAddressesFileSet    bool
+	WalletUnlockSeconds       uint64
+	WalletControlSignals      bool
+	WalletAddressSet          bool
+	WalletHistoryOffset       int
+	WalletHistoryLimit        int
+	WalletStakeRequestFileSet bool
+	WalletStakeOutputFileSet  bool
+	WalletStakePolicyFileSet  bool
+	MinerPath, MiningAddress  string
+	MinerBackend              string
+	MinerDevice               string
+	MinerThreads              uint64
+	MiningAllowOffline        bool
+	LogLevel, LogFormat       string
+	TestnetConsensus          *node.TestnetConsensus `json:",omitempty"`
+	TestnetRules              *node.TestnetRules     `json:",omitempty"`
 	logging.Options
 }
 
@@ -114,7 +124,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case a.printConfig:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", WalletAddressesFileSet: a.modes.walletAddressesFile != "", WalletUnlockSeconds: a.modes.walletUnlockSeconds, WalletControlSignals: a.modes.walletControlSignals, MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
+		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletOffline: a.modes.offline, RPCSocketSet: a.modes.rpcSocket != "", RPCCredentialsFileSet: a.modes.rpcCredentialsFile != "", WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", WalletAddressesFileSet: a.modes.walletAddressesFile != "", WalletUnlockSeconds: a.modes.walletUnlockSeconds, WalletControlSignals: a.modes.walletControlSignals, WalletAddressSet: a.modes.walletAddress != "", WalletHistoryOffset: a.modes.walletHistoryOffset, WalletHistoryLimit: a.modes.walletHistoryLimit, WalletStakeRequestFileSet: a.modes.walletStakeRequestFile != "", WalletStakeOutputFileSet: a.modes.walletStakeOutputFile != "", WalletStakePolicyFileSet: a.modes.walletStakePolicyFile != "", MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
 			diagnostic.Error("Write configuration failed")
 			return ExitOperational
 		}
@@ -128,12 +138,33 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitSuccess
 	}
 	if a.modes.Wallet && walletLogConflict(a.modes, a.logs.LogFile) {
-		diagnostic.Error("Wallet, password, recovery and address files must not be log files or log archives")
+		diagnostic.Error("Wallet files must not be log files or log archives")
 		return ExitUsage
 	}
 	if a.modes.Wallet && a.modes.provisionsWallet() {
 		if err := checkWalletProvisioning(a.modes); err != nil {
 			diagnostic.Error("Invalid wallet provisioning files", "reason", walletReason(err))
+			return ExitOperational
+		}
+	}
+	if a.modes.Wallet && a.modes.walletAction == "stake-authorize" {
+		if err := checkWalletStakeFiles(a.modes); err != nil {
+			diagnostic.Error("Invalid stake authorization files", "reason", walletReason(err))
+			return ExitOperational
+		}
+	}
+	if a.modes.RPC {
+		a.rpcCredentials, err = readRPCConfiguration(a)
+		if err != nil {
+			diagnostic.Error("Invalid RPC configuration")
+			return ExitOperational
+		}
+	}
+	var offlineNetwork wallet.Network
+	if a.modes.offline {
+		offlineNetwork, err = node.CompiledWalletNetwork()
+		if err != nil {
+			diagnostic.Error("Offline wallet network or genesis is not configured")
 			return ExitOperational
 		}
 	}
@@ -143,6 +174,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitOperational
 	}
 	defer closeLogs()
+	if a.modes.offline {
+		return runOfflineWallet(ctx, a.modes, offlineNetwork, logger, stdout)
+	}
 	restore := logging.Dependencies(logger, a.logLevel)
 	defer restore()
 	if a.modes.Node {
@@ -153,6 +187,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
+	var stopRPC context.CancelFunc
+	if a.modes.RPC {
+		ctx, stopRPC = context.WithCancel(ctx)
+		defer stopRPC()
+	}
 	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
 	if a.consensus != nil {
 		log.Info("Testnet consensus", "base_difficulty", a.consensus.BaseDifficulty, "difficulty_growth_interval", a.consensus.DifficultyGrowthInterval)
@@ -164,7 +203,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	// cancellation while opening the node, then let this owner close both.
 	nodeCtx := ctx
 	var stopStartup func() bool
-	if a.modes.Wallet {
+	if a.modes.Wallet || a.modes.RPC {
 		var cancel context.CancelFunc
 		nodeCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
@@ -239,12 +278,46 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 					log.Error("Wallet session failed", "reason", walletReason(err))
 					code = ExitOperational
 				}
+			case "balance", "history", "pending", "stake-authorize":
+				backend, err := n.WalletBackend()
+				if err == nil {
+					if a.modes.walletAction == "stake-authorize" {
+						var saved bool
+						saved, err = authorizeWalletStake(ctx, localWallet, backend, a.modes)
+						if saved {
+							walletLog.Info("Signed stake file published")
+						}
+					} else {
+						err = queryWallet(ctx, localWallet, backend, a.modes, stdout)
+					}
+				}
+				if err != nil {
+					log.Error("Wallet action failed", "reason", walletReason(err))
+					code = ExitOperational
+				}
 			case "inspect":
 				if err := inspectWallet(localWallet, stdout); err != nil {
 					log.Error("Write wallet information failed")
 					code = ExitOperational
 				}
 			}
+		}
+	}
+	var rpcServer *rpc.Server
+	if code == ExitSuccess && a.modes.RPC && ctx.Err() == nil {
+		rpcServer, err = startRPC(a, n, localWallet, stopRPC)
+		if err != nil {
+			log.Error("Start RPC failed")
+			code = ExitOperational
+		} else {
+			log.Info("Local RPC started")
+			go func() {
+				select {
+				case <-rpcServer.Done():
+					stopRPC()
+				case <-ctx.Done():
+				}
+			}()
 		}
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
@@ -261,6 +334,14 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
 		<-ctx.Done()
+	}
+	if rpcServer != nil {
+		if err := rpcServer.Close(); err != nil {
+			log.Error("Close RPC failed")
+			code = ExitOperational
+		} else {
+			log.Info("Local RPC closed")
+		}
 	}
 	if stopWalletSession != nil {
 		stopWalletSession()

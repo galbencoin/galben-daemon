@@ -7,10 +7,12 @@ import (
 
 	"galben.org/daemon/internal/logging"
 	"galben.org/node"
+	"galben.org/rpc"
 )
 
 type arguments struct {
 	modes                      modeOptions
+	rpcCredentials             rpc.Credentials
 	config                     node.Config
 	bootstrap                  []string
 	mdns                       bool
@@ -106,19 +108,24 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	if err := a.modes.validate(f); err != nil {
 		return a, f, err
 	}
+	if a.modes.Node && a.modes.Wallet && a.modes.requiresWalletIndexes() && (!a.config.TxIndex || !a.config.AddressIndex) {
+		return a, f, modeError("Wallet synchronization requires --tx-index and --address-index")
+	}
 	if a.modes.miningAllowOffline && (node.CompiledNetwork() != "testnet" || !a.config.P2P.LocalOnly) {
 		return a, f, modeError("Offline genesis mining requires isolated testnet")
 	}
-	if err := a.config.Validate(); err != nil {
-		return a, f, fmt.Errorf("invalid configuration: %w", err)
-	}
-	seeds, err := node.NormalizeBootstrap(a.config.P2P, a.bootstrap)
-	if err != nil {
-		return a, f, err
-	}
-	a.bootstrap = seeds
-	if err := node.ValidateMDNS(a.config.P2P, a.mdns); err != nil {
-		return a, f, err
+	if a.modes.Node {
+		if err := a.config.Validate(); err != nil {
+			return a, f, fmt.Errorf("invalid configuration: %w", err)
+		}
+		seeds, err := node.NormalizeBootstrap(a.config.P2P, a.bootstrap)
+		if err != nil {
+			return a, f, err
+		}
+		a.bootstrap = seeds
+		if err := node.ValidateMDNS(a.config.P2P, a.mdns); err != nil {
+			return a, f, err
+		}
 	}
 	if err := logging.Validate(a.logLevel, a.logFormat); err != nil {
 		return a, f, err

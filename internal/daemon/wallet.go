@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"galben.org/node"
+	api "galben.org/node/walletapi"
 	"galben.org/wallet"
 )
 
@@ -69,6 +71,18 @@ func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, err
 }
 
 func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
+	backend, err := n.WalletBackend()
+	if err != nil {
+		return nil, err
+	}
+	tip, err := backend.Tip()
+	if err != nil {
+		return nil, err
+	}
+	return openWallet(m, wallet.Config{Network: tip.Network, Backend: backend})
+}
+
+func openWallet(m modeOptions, cfg wallet.Config) (*wallet.Wallet, error) {
 	info, err := privateWalletFile(m.walletFile)
 	if err != nil {
 		return nil, err
@@ -78,15 +92,7 @@ func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 		return nil, err
 	}
 	defer clear(password)
-	backend, err := n.WalletBackend()
-	if err != nil {
-		return nil, err
-	}
-	tip, err := backend.Tip()
-	if err != nil {
-		return nil, err
-	}
-	return wallet.Open(m.walletFile, password, wallet.Config{Network: tip.Network, Backend: backend})
+	return wallet.Open(m.walletFile, password, cfg)
 }
 
 func walletMode(mode wallet.Mode) string {
@@ -122,13 +128,25 @@ func walletReason(err error) string {
 	case errors.Is(err, os.ErrPermission):
 		return "permission denied"
 	case errors.Is(err, os.ErrExist):
-		return "wallet or recovery destination already exists"
+		return "wallet destination already exists"
 	case errors.Is(err, os.ErrNotExist):
-		return "wallet, password, recovery or address file not found"
+		return "wallet input file not found"
+	case errors.Is(err, api.ErrHistoryIndex):
+		return "wallet synchronization requires transaction and address indexes"
+	case errors.Is(err, wallet.ErrBackend):
+		return "wallet backend unavailable or tip changed; retry"
+	case errors.Is(err, wallet.ErrPolicy):
+		return "stake authorization denied"
+	case errors.Is(err, wallet.ErrFunds):
+		return "insufficient spendable balance"
+	case errors.Is(err, wallet.ErrConflict):
+		return "stale plan or transaction conflict"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "wallet action cancelled"
 	case errors.Is(err, wallet.ErrInvalid):
-		return "invalid wallet, password, recovery or address file"
+		return "invalid wallet input"
 	default:
-		return "wallet initialization failed"
+		return "wallet operation failed"
 	}
 }
 
@@ -151,7 +169,7 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 	}
 	logPath := canonical(logFile)
 	logInfo, _ := os.Stat(logFile)
-	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletFile + ".lock", m.walletRecoveryFile, m.walletAddressesFile} {
+	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletFile + ".lock", m.walletRecoveryFile, m.walletAddressesFile, m.walletStakeRequestFile, m.walletStakeOutputFile, m.walletStakePolicyFile} {
 		if path == "" {
 			continue
 		}
@@ -169,6 +187,9 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 func walletCancellationMessage(m modeOptions) string {
 	if m.walletAction == "inspect" {
 		return "Wallet inspection cancelled"
+	}
+	if m.requiresWalletIndexes() || m.walletAction == "new-address" {
+		return "Wallet action cancelled"
 	}
 	return "Wallet provisioning cancelled"
 }
