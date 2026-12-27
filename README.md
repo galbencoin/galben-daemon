@@ -16,15 +16,17 @@ Mainnet startup is disabled until the genesis and consensus calibration are
 approved; informational commands are still available. When building from an
 archive without valid VCS metadata, use `-buildvcs=false`.
 
-The attached node and P2P service snapshots do not identify published
-versions. Their provisional dependencies are `v0.0.0`. In a temporary
+The P2P service version is published. The node, wallet and RPC dependencies
+remain provisional until revisions with the required APIs are published. In a temporary
 workspace that contains all Galben modules, from the common repository root:
 
 ```sh
-go work use ./galben-daemon ./galben-rpc
+go work use ./galben-daemon ./galben-node ./galben-wallet ./galben-rpc
 go work edit -replace=galben.org/node@v0.0.0=./galben-node
 go work edit -replace=galben.org/rpc@v0.0.0=./galben-rpc
-go work edit -replace=galben.org/node/internal/p2p/service@v0.0.0=./galben-p2p-service
+go work edit -replace=galben.org/wallet@v0.0.0=./galben-wallet
+# Optional local P2P service development:
+# go work use ./galben-p2p-service
 ```
 
 Replace these provisional module versions with the published revisions when
@@ -92,6 +94,15 @@ See `galben-rpc/README.md` in the sibling repository for the v1 wire
 contract, access model, limits and errors. See the sibling
 `galben-cli/README.md` for the independent local client. No remote wallet
 backend is included.
+
+With an open local wallet and its separate RPC wallet credential, the
+client can query public addresses, balances, history and pending records.
+Enable `--tx-index --address-index` for the chain-dependent queries. No
+query unlocks the wallet or authorizes signing. Queries use the existing
+wallet and ledger, serialize synchronization, and return an error if the
+tip changes or indexes are missing. Wallet addresses can be listed without
+those indexes. Only page-sized public address and transaction records are
+returned; private labels and raw transaction bytes are excluded.
 
 ### Open and close a local wallet
 
@@ -660,7 +671,13 @@ duplicate responses. The healthy worker reports progress at least once
 per second; a blocked IPC operation times out after five seconds.
 `PendingActivation` means validated and eligible for relay, but not yet
 active. `Valid` is also relayed. A relay failure does not undo local
-acceptance. Mining waits while a block is pending.
+acceptance. Mining waits while a block is pending. Readiness transitions
+are logged at DEBUG with a stable reason. Candidate construction failures
+emit a WARN immediately and on reason changes, then a counted summary
+every 30 seconds for repeated failures. Delivering a valid job emits one
+recovery INFO. Candidate errors do not consume worker restart attempts;
+ambiguous body-format rejection is not reported as insufficient stake.
+The 200 ms polling interval is unchanged.
 
 An explicit unavailable backend/device error is fatal without retries. Other
 worker startup, protocol or proof failures allow at most three launches

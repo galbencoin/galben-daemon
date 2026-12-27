@@ -328,7 +328,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		} else if path, err := filepath.Abs(a.modes.minerPath); err != nil {
 			log.Error("Resolve miner executable failed")
 			code = ExitOperational
-		} else if err := runMining(ctx, nodeMiningSource{miner}, path, a.modes.minerBackend, a.modes.minerThreads, a.modes.minerDevice, logger.With("component", "mining")); err != nil {
+		} else if err := runMining(ctx, nodeMiningSource{miner}, path, a.modes.minerBackend, a.modes.minerThreads, a.modes.minerDevice, logger); err != nil {
 			log.Error("Mining stopped after worker failures")
 			code = ExitOperational
 		}

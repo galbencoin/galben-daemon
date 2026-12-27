@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	miningPoll     = 200 * time.Millisecond
-	miningAttempts = 3
+	miningPoll            = 200 * time.Millisecond
+	miningAttempts        = 3
+	miningWarningInterval = 30 * time.Second
 )
 
 type miningJob interface {
@@ -56,32 +57,33 @@ func runMining(ctx context.Context, source miningSource, path, backend string, t
 		if err != nil {
 			return nil, err
 		}
-		log.Info("Miner backend selected", "backend", w.Backend())
+		log.With("component", "mining").Info("Miner backend selected", "backend", w.Backend())
 		return w, nil
 	}, log, time.Second, miningPoll)
 }
 
 func coordinateMining(ctx context.Context, source miningSource, start workerFactory, log *slog.Logger, retry, poll time.Duration) error {
+	workerLog := log.With("component", "mining")
 	for attempt := 1; attempt <= miningAttempts && ctx.Err() == nil; attempt++ {
 		// Allow a graceful SHUTDOWN even after the daemon context is cancelled.
 		// Session deadlines still bound all I/O and Close always reaps the child.
 		w, err := start(context.WithoutCancel(ctx))
 		if err == nil {
-			log.Info("Miner worker started", "attempt", attempt)
+			workerLog.Info("Miner worker started", "attempt", attempt)
 			err = mineSession(ctx, source, w, log, poll)
 			w.Close()
 		}
 		if ctx.Err() != nil {
 			if err != nil {
-				log.Warn("Miner worker stopped without a clean shutdown")
+				workerLog.Warn("Miner worker stopped without a clean shutdown")
 			}
 			return nil
 		}
 		if errors.Is(err, mineripc.WorkerError(2)) {
-			log.Error("Requested miner backend or device unavailable")
+			workerLog.Error("Requested miner backend or device unavailable")
 			return err
 		}
-		log.Warn("Miner worker failed", "attempt", attempt)
+		workerLog.Warn("Miner worker failed", "attempt", attempt)
 		if attempt == miningAttempts {
 			return errors.New("mining worker retry limit reached")
 		}
@@ -107,6 +109,16 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 	var id uint64
 	var job miningJob
 	var started time.Time
+	log = log.With("component", "mining")
+	var waitCause, failedCause string
+	var failures uint64
+	var lastWarning time.Time
+	waiting := func(cause string) {
+		if cause != waitCause {
+			log.Debug("Mining waiting", "cause", cause)
+			waitCause = cause
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			if job != nil {
@@ -125,6 +137,13 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 		}
 		if job == nil {
 			if !source.Ready() {
+				cause := "waiting_for_sync"
+				if state, ok := source.(interface{ WaitReason() string }); ok {
+					if reason := state.WaitReason(); reason != "" {
+						cause = reason
+					}
+				}
+				waiting(cause)
 				if !miningWait(ctx, poll) {
 					continue
 				}
@@ -134,6 +153,24 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			if err != nil {
 				// Eligibility, clock or local resource failures do not indicate
 				// a broken worker. Wait rather than spinning or restarting it.
+				cause, normal := node.MiningBuildCause(err)
+				if normal {
+					waiting(cause)
+				} else {
+					waitCause = ""
+					now := time.Now()
+					if cause != failedCause {
+						failedCause, failures = cause, 1
+						lastWarning = now
+						log.Warn("Mining job construction failed", "cause", cause, "failures", failures)
+					} else {
+						failures++
+						if now.Sub(lastWarning) >= miningWarningInterval {
+							log.Warn("Mining job construction failed", "cause", cause, "failures", failures)
+							lastWarning = now
+						}
+					}
+				}
 				if !miningWait(ctx, poll) {
 					continue
 				}
@@ -151,6 +188,12 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 				return err
 			}
 			job = next
+			if failures != 0 {
+				log.Info("Mining job construction recovered", "cause", failedCause, "failures", failures)
+				failedCause, failures = "", 0
+				lastWarning = time.Time{}
+			}
+			waitCause = ""
 			started = time.Now()
 			log.Debug("Mining job started", "job_id", id)
 		}

@@ -79,31 +79,72 @@ func syncWallet(ctx context.Context, w *wallet.Wallet, b api.Backend) (api.Tip, 
 	if err != nil {
 		return tip, err
 	}
-	if err := w.Sync(); err != nil {
+	if err := w.SyncContext(ctx); err != nil {
 		return tip, err
 	}
 	return tip, stableWalletTip(ctx, b, tip)
 }
 
+type walletBalanceResult struct {
+	walletTipView
+	Address string
+	Balance walletBalanceView
+}
+
+type walletHistoryResult struct {
+	walletTipView
+	Scope         string
+	Offset, Limit int
+	Records       []walletRecordView
+}
+
+type walletAddressView struct {
+	Index    uint64
+	Address  string
+	Archived bool
+}
+
+type walletAddressesResult struct {
+	Offset, Limit, Total int
+	Addresses            []walletAddressView
+}
+
+func walletAddresses(ctx context.Context, w *wallet.Wallet, offset, limit int) (walletAddressesResult, error) {
+	if err := ctx.Err(); err != nil {
+		return walletAddressesResult{}, err
+	}
+	if offset < 0 || limit < 1 || limit > 1000 {
+		return walletAddressesResult{}, wallet.ErrInvalid
+	}
+	entries := w.Addresses()
+	result := walletAddressesResult{Offset: offset, Limit: limit, Total: len(entries), Addresses: []walletAddressView{}}
+	if offset < len(entries) {
+		end := offset + min(limit, len(entries)-offset)
+		for _, e := range entries[offset:end] {
+			if err := ctx.Err(); err != nil {
+				return walletAddressesResult{}, err
+			}
+			result.Addresses = append(result.Addresses, walletAddressView{e.Index, e.Address, e.Archived})
+		}
+	}
+	return result, ctx.Err()
+}
+
 // Queries synchronize the encrypted cache without unlocking signing keys.
 // The mempool is a snapshot rather than a promise of future admission.
-func queryWallet(ctx context.Context, w *wallet.Wallet, b api.Backend, m modeOptions, out io.Writer) error {
+func walletQueryResult(ctx context.Context, w *wallet.Wallet, b api.Backend, m modeOptions) (any, error) {
 	tip, err := syncWallet(ctx, w, b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var view any
 	switch m.walletAction {
 	case "balance":
-		balance, err := w.Balance(m.walletAddress)
+		balance, err := w.BalanceContext(ctx, m.walletAddress)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		view = struct {
-			walletTipView
-			Address string
-			Balance walletBalanceView
-		}{walletTip(tip), m.walletAddress, walletBalanceView{
+		view = walletBalanceResult{walletTip(tip), m.walletAddress, walletBalanceView{
 			balance.Total.String(), balance.Available.String(), balance.Locked.String(), balance.Immature.String(),
 			balance.PendingIncoming.String(), balance.PendingOutgoing.String(), balance.Spendable.String(),
 		}}
@@ -114,16 +155,19 @@ func queryWallet(ctx context.Context, w *wallet.Wallet, b api.Backend, m modeOpt
 		} else {
 			records = w.PendingHistory(m.walletHistoryOffset, m.walletHistoryLimit)
 		}
-		view = struct {
-			walletTipView
-			Scope         string
-			Offset, Limit int
-			Records       []walletRecordView
-		}{walletTip(tip), "retained-and-cached", m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(records)}
+		view = walletHistoryResult{walletTip(tip), "retained-and-cached", m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(records)}
 	default:
-		return wallet.ErrInvalid
+		return nil, wallet.ErrInvalid
 	}
 	if err := stableWalletTip(ctx, b, tip); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+func queryWallet(ctx context.Context, w *wallet.Wallet, b api.Backend, m modeOptions, out io.Writer) error {
+	view, err := walletQueryResult(ctx, w, b, m)
+	if err != nil {
 		return err
 	}
 	enc := json.NewEncoder(out)

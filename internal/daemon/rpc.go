@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"galben.org/node"
+	api "galben.org/node/walletapi"
 	"galben.org/rpc"
 	"galben.org/wallet"
 )
@@ -36,26 +38,96 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Server, error) {
 	return rpc.Start(rpc.Config{
 		Socket: a.modes.rpcSocket, Credentials: a.rpcCredentials, Timeout: 3 * time.Second, Stop: stop,
-		Handler: rpcHandler(a, n, w),
+		RequestHandler: rpcRequestHandler(a, n, w),
 	})
 }
 
+// Preserve the parameterless adapter for existing consumers.
 func rpcHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.Handler {
+	handler := rpcRequestHandler(a, n, w)
 	return func(ctx context.Context, method string) (any, error) {
+		return handler(ctx, rpc.Request{Version: rpc.Version, Method: method})
+	}
+}
+
+func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestHandler {
+	// Hold the same gate across sync, reading, converting and checking the
+	// tip. Waiting RPCs can cancel; Close joins the active request before
+	// the daemon closes the wallet or ledger.
+	walletCalls := make(chan struct{}, 1)
+	return func(ctx context.Context, req rpc.Request) (any, error) {
+		method := req.Method
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		switch method {
 		case "mining.status":
 			return struct{ Enabled bool }{a.modes.Mining}, nil
-		case "wallet.status":
-			if w == nil {
-				return struct{ Enabled bool }{false}, nil
+		case "wallet.status", "wallet.addresses", "wallet.balance", "wallet.history", "wallet.pending":
+			if err := rpc.ValidateParams(method, req.Params); err != nil {
+				return nil, err
 			}
-			return struct {
-				Enabled bool
-				Mode    string
-			}{true, walletMode(w.Mode())}, nil
+			if w == nil {
+				if method == "wallet.status" {
+					return struct{ Enabled bool }{false}, nil
+				}
+				return nil, rpc.ErrUnavailable
+			}
+			select {
+			case walletCalls <- struct{}{}:
+				defer func() { <-walletCalls }()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if method == "wallet.status" {
+				return struct {
+					Enabled bool
+					Mode    string
+				}{true, walletMode(w.Mode())}, ctx.Err()
+			}
+			offset, limit := req.Params.Page()
+			if method == "wallet.addresses" {
+				return walletAddresses(ctx, w, offset, limit)
+			}
+			if !a.config.TxIndex || !a.config.AddressIndex {
+				return nil, rpc.ErrWalletIndexes
+			}
+			m := modeOptions{walletAction: strings.TrimPrefix(method, "wallet."), walletHistoryOffset: offset, walletHistoryLimit: limit}
+			if req.Params != nil && req.Params.Address != nil {
+				m.walletAddress = *req.Params.Address
+				if _, err := api.Decode(m.walletAddress); err != nil {
+					return nil, rpc.ErrInvalidParams
+				}
+				owned := false
+				for _, entry := range w.Addresses() {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					if entry.Address == m.walletAddress {
+						owned = true
+						break
+					}
+				}
+				if !owned {
+					return nil, rpc.ErrInvalidParams
+				}
+			}
+			backend, err := n.WalletBackend()
+			if err != nil {
+				return nil, rpc.ErrWalletBackend
+			}
+			view, err := walletQueryResult(ctx, w, backend, m)
+			switch {
+			case errors.Is(err, api.ErrHistoryIndex):
+				return nil, rpc.ErrWalletIndexes
+			case errors.Is(err, wallet.ErrBackend):
+				return nil, rpc.ErrWalletBackend
+			default:
+				return view, err
+			}
 		}
 		d := n.Diagnostics()
 		// Do not expose arbitrary dependency diagnostics.

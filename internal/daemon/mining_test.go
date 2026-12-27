@@ -182,3 +182,51 @@ func TestMiningDeviceUnavailable(t *testing.T) {
 		t.Fatal(err, count, logs.String())
 	}
 }
+
+type failingMiningSource struct {
+	attempts int
+	cancel   context.CancelFunc
+}
+
+func (s *failingMiningSource) Ready() bool { return true }
+func (s *failingMiningSource) Build() (miningJob, error) {
+	s.attempts++
+	if s.attempts == 3 {
+		s.cancel()
+	}
+	return nil, errors.New("private candidate diagnostic")
+}
+
+func TestMiningBuildFailureWarning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	source := &failingMiningSource{cancel: cancel}
+	worker := &scriptedMiner{}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if err := mineSession(ctx, source, worker, log, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if source.attempts != 3 || !worker.shutdown || worker.id != 0 {
+		t.Fatal("unexpected mining retry or worker activity")
+	}
+	var warnings int
+	dec := json.NewDecoder(&logs)
+	for {
+		var event map[string]any
+		if err := dec.Decode(&event); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if event["level"] == "WARN" && event["msg"] == "Mining job construction failed" {
+			warnings++
+			if event["component"] != "mining" || event["cause"] != "candidate_build_failed" {
+				t.Fatal("unstable construction warning", event)
+			}
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("expected one construction warning, got %d", warnings)
+	}
+}
