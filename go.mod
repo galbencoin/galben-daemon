@@ -3,9 +3,9 @@ module galben.org/daemon
 go 1.27.4
 
 require (
-	galben.org/node v0.0.0
-	galben.org/rpc v0.0.0
-	galben.org/wallet v0.0.0
+	galben.org/node v1.0.0
+	galben.org/rpc v1.0.0
+	galben.org/wallet v1.0.0
 )
 
 require (
@@ -26,7 +26,7 @@ require (
 	galben.org/node/internal/p2p/discovery v0.0.0-20261226225630-cd41f1c31579 // indirect
 	galben.org/node/internal/p2p/gossip v0.0.0-20261226225630-fc933a011e58 // indirect
 	galben.org/node/internal/p2p/peers v0.0.0-20261226225630-1e354a1f7fd5 // indirect
-	galben.org/node/internal/p2p/service v0.0.0-20261226225630-a47cc34d747a // indirect
+	galben.org/node/internal/p2p/service v1.0.0 // indirect
 	galben.org/node/internal/p2p/sync v0.0.0-20261226131843-4f3f027e9356 // indirect
 	galben.org/node/internal/p2p/transport v0.0.0-20261226225630-cd61a742215b // indirect
 	galben.org/node/internal/poas/asr v0.0.0-20261226225630-7ae5d853517c // indirect
