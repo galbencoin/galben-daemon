@@ -3,43 +3,47 @@ module galben.org/daemon
 go 1.27.4
 
 require (
-	galben.org/node v1.0.0
+	galben.org/node v1.0.1
 	galben.org/rpc v1.0.0
 	galben.org/wallet v1.0.0
+	github.com/gofrs/flock v0.13.2
+	github.com/ipfs/go-log/v2 v2.9.2
+	github.com/libp2p/go-libp2p v0.55.0
+	go.uber.org/zap v1.28.0
 )
 
 require (
 	filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5 // indirect
 	filippo.io/keygen v1.0.0 // indirect
-	galben.org/node/internal/block v0.0.0-20261226225630-03ce7a27d17c // indirect
-	galben.org/node/internal/chain v0.0.0-20261226131108-be458831968a // indirect
-	galben.org/node/internal/config v0.0.0-20261226225630-50bb52bf4f90 // indirect
-	galben.org/node/internal/crypto v0.0.0-20261225221746-7ec201881ac6 // indirect
-	galben.org/node/internal/genesis v0.0.0-20261226131123-cf2ce742227f // indirect
-	galben.org/node/internal/identity v0.0.0-20261226151550-334fc165f15e // indirect
-	galben.org/node/internal/ledger v0.0.0-20261226225630-d7325346b5bd // indirect
-	galben.org/node/internal/mempool v0.0.0-20261226225630-9b0fd4a0f382 // indirect
-	galben.org/node/internal/mining v0.0.0-20261226225630-2068b2917f1b // indirect
-	galben.org/node/internal/monetary v0.0.0-20261225221746-9c14a0357753 // indirect
-	galben.org/node/internal/p2p v0.0.0-20261226131212-9d3ad039ba71 // indirect
-	galben.org/node/internal/p2p/compact v0.0.0-20261226225630-7d37535ad5cb // indirect
-	galben.org/node/internal/p2p/discovery v0.0.0-20261226225630-cd41f1c31579 // indirect
-	galben.org/node/internal/p2p/gossip v0.0.0-20261226225630-fc933a011e58 // indirect
-	galben.org/node/internal/p2p/peers v0.0.0-20261226225630-1e354a1f7fd5 // indirect
+	galben.org/node/internal/block v1.0.0 // indirect
+	galben.org/node/internal/chain v1.0.0 // indirect
+	galben.org/node/internal/config v1.0.0 // indirect
+	galben.org/node/internal/crypto v1.0.0 // indirect
+	galben.org/node/internal/genesis v1.0.0 // indirect
+	galben.org/node/internal/identity v1.0.0 // indirect
+	galben.org/node/internal/ledger v1.0.0 // indirect
+	galben.org/node/internal/mempool v1.0.0 // indirect
+	galben.org/node/internal/mining v1.0.0 // indirect
+	galben.org/node/internal/monetary v1.0.0 // indirect
+	galben.org/node/internal/p2p v1.0.0 // indirect
+	galben.org/node/internal/p2p/compact v1.0.0 // indirect
+	galben.org/node/internal/p2p/discovery v1.0.0 // indirect
+	galben.org/node/internal/p2p/gossip v1.0.0 // indirect
+	galben.org/node/internal/p2p/peers v1.0.0 // indirect
 	galben.org/node/internal/p2p/service v1.0.0 // indirect
-	galben.org/node/internal/p2p/sync v0.0.0-20261226131843-4f3f027e9356 // indirect
-	galben.org/node/internal/p2p/transport v0.0.0-20261226225630-cd61a742215b // indirect
-	galben.org/node/internal/poas/asr v0.0.0-20261226225630-7ae5d853517c // indirect
-	galben.org/node/internal/poas/pos v0.0.0-20261226225630-72bcba3b5b28 // indirect
-	galben.org/node/internal/poas/pow v0.0.0-20261225223935-e5cc791ac4d2 // indirect
-	galben.org/node/internal/protocol v0.0.0-20261226225630-ff3bfee9daf5 // indirect
-	galben.org/node/internal/state v0.0.0-20261226225630-591de8e7e96f // indirect
-	galben.org/node/internal/storage v0.0.0-20261225221746-9b455d61cb7f // indirect
-	galben.org/node/internal/storage/blockfile v0.0.0-20261226131918-409f961c734b // indirect
-	galben.org/node/internal/storage/disk v0.0.0-20261226225630-5c65b304d3cd // indirect
-	galben.org/node/internal/storage/memory v0.0.0-20261226105800-5310f151c85b // indirect
-	galben.org/node/internal/transaction v0.0.0-20261226131936-8a52e45781c4 // indirect
-	galben.org/node/internal/validation v0.0.0-20261226225630-f2fddcf5591f // indirect
+	galben.org/node/internal/p2p/sync v1.0.0 // indirect
+	galben.org/node/internal/p2p/transport v1.0.0 // indirect
+	galben.org/node/internal/poas/asr v1.0.0 // indirect
+	galben.org/node/internal/poas/pos v1.0.0 // indirect
+	galben.org/node/internal/poas/pow v1.0.0 // indirect
+	galben.org/node/internal/protocol v1.0.0 // indirect
+	galben.org/node/internal/state v1.0.0 // indirect
+	galben.org/node/internal/storage v1.0.0 // indirect
+	galben.org/node/internal/storage/blockfile v1.0.0 // indirect
+	galben.org/node/internal/storage/disk v1.0.0 // indirect
+	galben.org/node/internal/storage/memory v1.0.0 // indirect
+	galben.org/node/internal/transaction v1.0.0 // indirect
+	galben.org/node/internal/validation v1.0.0 // indirect
 	github.com/DataDog/zstd v1.5.7 // indirect
 	github.com/RaduBerinde/axisds v0.1.0 // indirect
 	github.com/RaduBerinde/btreemap v0.0.0-20260105202824-d3184786f603 // indirect
@@ -62,7 +66,6 @@ require (
 	github.com/getsentry/sentry-go v0.50.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/gofrs/flock v0.13.2
 	github.com/gogo/protobuf v1.3.2 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/gopacket v1.1.19 // indirect
@@ -74,7 +77,6 @@ require (
 	github.com/ipfs/boxo v0.43.0 // indirect
 	github.com/ipfs/go-cid v0.6.2 // indirect
 	github.com/ipfs/go-datastore v0.9.2 // indirect
-	github.com/ipfs/go-log/v2 v2.9.2
 	github.com/ipld/go-ipld-prime v0.24.0 // indirect
 	github.com/jackpal/go-nat-pmp v1.1.1 // indirect
 	github.com/jbenet/go-temp-err-catcher v0.1.0 // indirect
@@ -86,7 +88,6 @@ require (
 	github.com/libp2p/go-buffer-pool v0.1.0 // indirect
 	github.com/libp2p/go-cidranger v1.1.0 // indirect
 	github.com/libp2p/go-flow-metrics v0.3.0 // indirect
-	github.com/libp2p/go-libp2p v0.55.0
 	github.com/libp2p/go-libp2p-asn-util v0.4.1 // indirect
 	github.com/libp2p/go-libp2p-kad-dht v0.43.1 // indirect
 	github.com/libp2p/go-libp2p-kbucket v0.9.0 // indirect
@@ -159,7 +160,6 @@ require (
 	go.uber.org/fx v1.24.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.uber.org/zap v1.28.0
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/mod v0.44.0 // indirect
