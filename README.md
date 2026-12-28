@@ -1,19 +1,21 @@
 # galben-daemon
 
-The foreground executable for a Galben node. It uses only the public
-`galben.org/node` API.
+The foreground executable (`galbend`) for a Galben node. The module is
+`galben.org/daemon`. It uses the public `galben.org/node` API together with
+the `galben.org/wallet` and `galben.org/rpc` modules.
 
 ## Build
 
-Go 1.27.4 is required. Build the appropriate network at compile time:
+Go 1.27.4 or later is required. Build the appropriate network at compile time:
 
 ```sh
 go build -o galbend ./cmd/galbend
 go build -tags testnet -o galbend-testnet ./cmd/galbend
 ```
 
-Mainnet startup is disabled until the genesis and consensus calibration are
-approved; informational commands are still available. When building from an
+The `testnet` tag selects the network. Mainnet startup is disabled until the
+genesis and consensus calibration are approved; informational commands are
+still available. When building from an
 archive without valid VCS metadata, use `-buildvcs=false`.
 
 The module uses the revisions pinned in `go.mod` and verified by `go.sum`.
@@ -47,9 +49,9 @@ node settings, with no key or credential data.
 
 ### Service selection
 
-The runnable combinations are the full node, with optional mining and a
-local wallet and local RPC, and one-shot offline wallet actions. The following command makes all four defaults
-explicit:
+There are two runnable combinations: the full node, with optional mining,
+local wallet and local RPC, and one-shot offline wallet actions. The
+following command makes all four defaults explicit:
 
 ```sh
 ./galbend-testnet --node=true --wallet=false --mining=false --rpc=false
@@ -70,6 +72,78 @@ These checks validate requests before starting any services. An existing
 local wallet requires `--wallet-file` and `--wallet-password-file`, which
 are rejected without `--wallet`. The daemon does not yet connect to a
 remote wallet endpoint.
+
+### Data directory
+
+`--data-dir` sets the base directory. The default is `~/.local/share/galben`
+on Linux, `~/Library/Application Support/Galben` on macOS and
+`%LOCALAPPDATA%\Galben` on Windows. The node stores its data in the `mainnet`
+or `testnet` subdirectory, and only one process can use it at a time.
+
+| Path | Content |
+| --- | --- |
+| `database/`, `blocks/`, `undo/` | Chain database, block files and undo data |
+| `peer.key` | P2P identity |
+| `peers.json` | Known peers |
+| `mining.seed` | Block signer, created only when mining is enabled |
+| `node.lock` | Directory lock |
+| `temporary/`, `pending/` | Created at startup, currently unused |
+
+### Node options
+
+These options require an active node, except `--data-dir`. Use `--help` for
+the complete list of the compiled binary.
+
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `--data-dir` | Platform default | Base data directory |
+| `--prune-gib` | 0 | Budget for historical blocks and undo data in GiB. Use 0 for full history or at least 5. |
+| `--min-free-disk-gib` | 2 | Free space reserve in GiB. 0 disables the check. |
+| `--db-cache-mib` | 128 | Database cache in MiB |
+| `--tx-index` | false | Transaction index |
+| `--address-index` | false | Address index |
+| `--mempool-mib` | 256 | Mempool memory in MiB |
+| `--max-concurrent-validations` | 2 | Concurrent block validations |
+| `--max-pending-blocks` | 128 | Blocks waiting for activation |
+| `--max-pending-memory-mib` | 512 | Memory for pending blocks in MiB |
+| `--signature-workers` | 0 | Signature workers. 0 uses `GOMAXPROCS`. |
+
+P2P options:
+
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `--p2p-listen-address` | Empty | Literal IPv4 or IPv6 address. Empty selects both families, with optional IPv6. |
+| `--p2p-local-only` | false | Restricts P2P to loopback. Testnet only. |
+| `--p2p-port` | 28444 | TCP and UDP port |
+| `--p2p-memory-mib` | 768 | Memory for transfers and block reconstruction. Minimum 272. |
+| `--p2p-upload-mib-per-second` | 0 | Upload limit. 0 disables it. |
+| `--p2p-download-mib-per-second` | 0 | Download limit. 0 disables it. |
+| `--p2p-max-peers` | 64 | Total connections |
+| `--p2p-max-inbound` | 48 | Inbound connections |
+| `--p2p-max-outbound` | 16 | Outbound connections |
+| `--p2p-min-outbound` | 8 | Outbound connections reserved within the total |
+| `--p2p-max-peers-per-ip` | 2 | Connections per IP address |
+| `--p2p-max-outbound-peers-per-ipv4-subnet` | 2 | Outbound connections per IPv4 /16 |
+| `--p2p-max-outbound-peers-per-ipv6-subnet` | 2 | Outbound connections per IPv6 /48 |
+| `--p2p-max-known-peers` | 5000 | Remembered peers |
+| `--p2p-max-sync-peers` | 4 | Synchronization sources |
+| `--p2p-max-concurrent-block-downloads` | 2 | Concurrent block downloads |
+| `--p2p-max-pending-headers` | 5000 | Pending headers |
+| `--p2p-max-request-retries` | 3 | Retries after the initial request |
+| `--p2p-headers-timeout-seconds` | 15 | Header request timeout |
+| `--p2p-block-download-idle-timeout-seconds` | 30 | Maximum time without receiving data |
+| `--p2p-block-download-timeout-seconds` | 600 | Complete block timeout. Not lower than the idle timeout. |
+| `--p2p-mempool-sync` | true | Mempool synchronization |
+| `--p2p-mempool-sync-peers` | 3 | Peers per mempool synchronization |
+| `--p2p-mempool-sync-interval-seconds` | 900 | Time between mempool synchronizations |
+| `--p2p-max-concurrent-tx-requests` | 32 | Concurrent transaction requests |
+| `--p2p-transaction-timeout-seconds` | 10 | Transaction request timeout |
+| `--p2p-bootstrap` | None | Seed multiaddress with peer ID. Repeatable, testnet only. |
+| `--p2p-mdns` | false | LAN multicast discovery. Testnet only. |
+
+The sum of `--p2p-max-inbound` and `--p2p-min-outbound` cannot exceed
+`--p2p-max-peers`. `--mining-refresh-seconds` is described with the mining
+options.
 
 ### Local RPC
 
@@ -125,8 +199,9 @@ a shell command containing the password.
   --wallet-password-file /private/wallet-password --log-level info
 ```
 
-The password is read once, cleared from the daemon's input buffer and is
-never written to logs or printed in configuration. The password file is
+The password is read to open the wallet and again for each unlock. It is
+cleared from the daemon's input buffer and is never written to logs or
+printed in configuration. The password file is
 not modified or removed; the operator is responsible for protecting and
 disposing of it. Symlinks, directories, publicly accessible files and
 oversized password files are rejected. Windows wallet operations are disabled
@@ -141,16 +216,16 @@ watch-only; no seed is unlocked by opening. The wallet is held exclusively
 until shutdown, and closed before the node ledger. Failure to open the
 wallet stops the node and returns exit code 1. `--print-config` performs
 no file reads and reports the wallet path and whether a password file is
-configured, not its path or contents. Mining, if enabled, still uses its separate block signer. The default
-wallet action is `open`, which holds the wallet until shutdown. The
-wallet remains locked unless explicitly unlocked.
+configured, not its path or contents. Mining, if enabled, still uses its
+separate block signer. The default wallet action is `open`, which holds the
+wallet until shutdown. The wallet remains locked unless explicitly unlocked.
 
 ### Create or restore a local wallet
 
-Both operations use the running local node's actual ChainID and genesis.
-They are one-shot actions: the daemon starts the local node, provisions
-the wallet in locked mode, closes the wallet and node, then exits. They
-cannot be combined with mining. Offline provisioning uses the same files and
+Both operations use the running local node's actual ChainID and genesis. They
+are one-shot actions: the daemon starts the local node, provisions the wallet
+in locked mode, closes the wallet and node, then exits. They cannot be
+combined with mining or RPC. Offline provisioning uses the same files and
 checks with the compiled identity instead of a live ledger; see below.
 
 Create a wallet at a new path and a new private recovery file:
@@ -244,8 +319,9 @@ containing one or more canonical public Galben addresses separated by
 whitespace. The file must have private permissions (0600 is recommended),
 at most 1 MiB and at most 4096 distinct addresses. The destination must
 be new. No mnemonic is generated, no signing seed is stored and the
-wallet cannot be unlocked. The operator must select the intended node
-network; addresses alone do not identify a network.
+wallet cannot be unlocked. Its creation height is recorded as zero. The
+operator must select the intended node network; addresses alone do not
+identify a network.
 
 ```sh
 ./galbend-testnet --wallet --wallet-action create-watch-only \
@@ -269,9 +345,10 @@ public addresses (including existing labels and archived flags). It
 does not unlock, generate addresses, query balances, read history, or
 submit transactions. The output is local data and may contain private
 address associations; protect it if redirected. Logs never include
-address lists. These are one-shot actions; mining and session controls are rejected for
-them. The wallet and, when present, the node close before returning. The address input is not modified
-and cannot alias the password, destination, lock or log files.
+address lists. These are one-shot actions; mining, RPC and session controls
+are rejected for them. The wallet and, when present, the node close before
+returning. The address input is not modified and cannot alias the password,
+destination, lock or log files.
 `--print-config` reports only whether an address file is configured,
 not its path or contents.
 
@@ -297,10 +374,10 @@ locked wallet or a watch-only wallet and do not unlock signing keys.
   --wallet-password-file /private/wallet-password
 ```
 
-Balance aggregates all stored addresses (including archived ones), or
-use `--wallet-address` for a single owned address. Amounts in JSON are
-exact decimal GLB strings. Total is confirmed available + locked +
-immature; spendable excludes unresolved outgoing reservations.
+Balance aggregates all stored addresses, including archived ones. Use
+`--wallet-address` for a single owned address. Amounts in JSON are exact
+decimal GLB strings. Total is confirmed available + locked + immature;
+spendable excludes unresolved outgoing reservations.
 Queries synchronize the encrypted wallet cache before returning a tip,
 balance or paginated records. History includes retained indexed
 movements and previously cached records; a pruned node cannot supply
@@ -358,7 +435,8 @@ of a general unlock and enforces the policy for this one request.
 The policy is not a persistent or unattended mining authorization.
 The daemon does not submit the stake to the mempool or supply it to a
 miner automatically. The caller must separately coordinate the
-matching block producer and parent. Stake authorization is not exposed through RPC; no remote wallet is provided.
+matching block producer and parent. Stake authorization is not exposed
+through RPC, and no remote wallet is provided.
 
 Use trusted directories; request, policy, password, wallet, lock and
 output cannot alias each other or the configured log. The new binary
@@ -416,7 +494,7 @@ mempool. No indexes are required for offline history. The cache is not
 a substitute for a synchronized balance.
 
 There is no offline transfer preparation, signing/import or broadcast
-command in this delivery. A prepared payment would need an authenticated
+command in this version. A prepared payment would need an authenticated
 network/genesis and tip/height, owned source(s), actual spendable funds
 including outgoing reservations, recipient addresses and exact amounts
 and fee, the source's last transaction timestamp, a fresh timestamp and
@@ -435,15 +513,6 @@ do not assume the file or address was not created. Protect public
 address associations and any redirected JSON. `--print-config` reports
 `WalletOffline` without accessing wallet files or opening a node.
 
-The [local miner protocol](MINER-PROTOCOL.md) defines the binary interface
-for the Rust CPU/OpenCL worker. Tests exercise both simulated and real child
-processes. Set `GALBEN_TEST_MINER_PATH` to the absolute release executable
-path to enable the Rust interoperability and network tests.
-
-Dedicated discovery belongs to the separate bootstrap project. The daemon
-rejects `--bootstrap-only`. Use `--p2p-bootstrap` to supply a seed to a
-regular testnet node.
-
 ### Experimental testnet difficulty
 
 Only testnet builds register `--test-base-difficulty` (default 1000, minimum
@@ -452,11 +521,13 @@ Only testnet builds register `--test-base-difficulty` (default 1000, minimum
 compiled default. Check `TestnetConsensus` in `--print-config` or the
 `Testnet consensus` startup event at info level.
 
-Use the same values on every peer and repeat them on restart. Choose
-fresh data directories for each experiment and keep earlier directories
-intact. The genesis, ChainID and network identity stay unchanged. Peers
-using different rules can connect and disagree about block validity.
-The daemon does not negotiate or persist these settings.
+Use the same values on every peer and repeat them on restart. The database
+records both difficulty values when it is created. Opening the same data
+directory with other values fails and returns exit code 1. Choose fresh data
+directories for each experiment and keep earlier directories intact. The
+genesis, ChainID and network identity stay unchanged. The daemon does not
+negotiate these settings: peers using different values can connect and
+disagree about block validity.
 
 For example, run the following in separate terminals. Replace PEER_ID_A
 with the first process's PeerID.
@@ -491,9 +562,10 @@ minimum limits leave room for both payments and one deposit.
 The reconstruction timeout controls local provisional priority from first
 receipt. Repeated announcements do not extend it. The other seven settings
 govern ordinary block validity. Use matching rules on every peer and on
-restart. Start with fresh directories when changing rules. Peers do not
-negotiate these values or store them in the database. The genesis, ChainID,
-wire format and transport ceilings remain unchanged.
+restart. Peers do not negotiate these values or store them in the database,
+so the daemon cannot detect a change on restart. Start with fresh directories
+when changing rules. The genesis, ChainID, wire format and transport ceilings
+remain unchanged.
 
 ### Diagnostics and rotation
 
@@ -508,9 +580,9 @@ or tip. Dependency logs stay at debug or above and omit raw payloads.
 
 `--log-components` accepts a comma-separated list of exact names without
 spaces. Available names are `daemon`, `p2p`, `discovery`, `sync`, `storage`,
-`gossip`, `p2p-dependency`, `mining` and `wallet`. An empty list selects all. State transitions,
-chain tip changes, sync retries and peer announcements use `sync`. Daemon
-errors remain visible even if the filter excludes `daemon`.
+`gossip`, `p2p-dependency`, `mining` and `wallet`. An empty list selects all.
+State transitions, chain tip changes, sync retries and peer announcements use
+`sync`. Daemon errors remain visible even if the filter excludes `daemon`.
 
 ```sh
 ./galbend-testnet --p2p-local-only --log-level trace --log-format json \
@@ -538,12 +610,17 @@ or rotation failure reports an error on stderr and disables file output
 until restart. Help, version and effective configuration never open the
 file. `--print-config` includes the selected logging options.
 
+### Shutdown and exit codes
+
 The node runs in the foreground. SIGINT and SIGTERM initiate shutdown and
 the process waits for the node to close. Exit codes:
 
 - 0: successful informational command or clean shutdown.
-- 1: operational error, such as an occupied port or incomplete mainnet.
+- 1: operational error, such as an occupied port, incomplete mainnet, a failed
+  wallet action or a one-shot wallet action cancelled before it finished.
 - 2: invalid arguments or configuration.
+
+### Network addresses and bootstrap
 
 By default P2P listens on IPv4 and, when available, IPv6 wildcard addresses.
 TCP and QUIC use the same configured port. Set `--p2p-listen-address` to
@@ -556,6 +633,10 @@ filters learned and stored addresses, disables DHT and external address
 discovery, and binds QUIC outgoing UDP sockets to loopback. Non-loopback and
 DNS peer addresses are not dial candidates. Saving the peer book in this
 mode retains only loopback addresses. Mainnet rejects local-only mode.
+
+The integrated bootstrap lists are currently empty. A new node therefore
+needs an explicit seed or mDNS to find its first peer, unless another node
+connects to it.
 
 Testnet accepts repeatable `--p2p-bootstrap <multiaddress>/p2p/<peer-id>`
 options. Use the PeerID and listener reported by another node at info
@@ -573,6 +654,9 @@ Local-only allows literal loopback endpoints only; ordinary testnet also
 allows direct IP and DNS TCP/QUIC endpoints. Mainnet rejects explicit seeds.
 The effective configuration includes `P2PBootstrap`.
 
+Dedicated discovery belongs to the separate bootstrap project. The daemon
+rejects `--bootstrap-only`.
+
 ### Two local processes (Unix testnet)
 
 Run from this module:
@@ -589,7 +673,8 @@ PeerID and reach `Synced` at height zero. After B stops, A must report
 `Offline`. The test restarts B, then closes and reopens both nodes,
 checking identities, chain and synchronization each time. Reconnection
 may use either transport because the peer book remembers other listeners.
-This test covers initial agreement at genesis only.
+The `consensus` case repeats the connection with experimental difficulty and
+block rules. This test covers initial agreement at genesis only.
 
 ### Optional LAN discovery (testnet)
 
@@ -615,15 +700,16 @@ on both:
 Do not use this on a network where LAN announcements are unwanted.
 The backend needs a working non-loopback multicast interface and a LAN
 listener. If it cannot start, startup fails instead of silently
-disabling discovery. Linux/amd64 validation covered configuration,
-filtering, candidate dialing and startup failure; the sandbox disallows
-interface enumeration, so the positive LAN multicast integration test
-is pending on a compatible machine. Other platforms have not been tested.
+disabling discovery. Tests on Linux/amd64 cover configuration, filtering,
+candidate dialing and startup failure. `TestMDNSNetwork` in
+`galben-p2p-service` covers LAN multicast and is skipped without a usable
+multicast interface. Other platforms have not been tested.
 
 ## Mining with a local worker
 
-Mining is opt-in. Supply a trusted protocol-v1 worker executable and a
-canonical Galben payout address (replace the placeholders):
+Mining is opt-in. Supply a trusted worker executable that implements the
+[local miner protocol](MINER-PROTOCOL.md) and a canonical Galben payout
+address (replace the placeholders):
 
 ```sh
 ./galbend-testnet --data-dir ./node-a --p2p-local-only \
@@ -631,13 +717,26 @@ canonical Galben payout address (replace the placeholders):
   --miner-backend cpu --miner-threads 2 --mining-refresh-seconds 10
 ```
 
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `--mining-address` | None | Payout address for the subsidy and fees. Required. |
+| `--miner-path` | None | Worker executable. Required. |
+| `--miner-backend` | `auto` | `auto`, `cpu` or `gpu` |
+| `--miner-device` | None | Zero-based GPU index. Not accepted with `cpu`. |
+| `--miner-threads` | 0 | CPU threads, up to 256. 0 selects available parallelism. |
+| `--mining-refresh-seconds` | 10 | Minimum time before a mempool change replaces a job |
+| `--mining-allow-offline` | false | Allows the first block without peers in an isolated testnet |
+
+This command waits for an accepted peer and a synchronized chain. See the
+offline exception below to start an isolated network.
+
 The worker path is an explicit absolute or relative filesystem path, not
 a command line or a PATH search. The worker receives only the public
 backend, device and thread preferences, no inherited environment, private keys
 or wallet access. Go builds, validates, signs and submits blocks; the
 Rust worker only searches the public challenge.
 
-Build galben-miner separately with Rust 1.101.0 and
+Build galben-miner separately with Rust 1.101 or later and
 `cargo build --offline --locked --release`. `--miner-backend auto|cpu|gpu`
 defaults to auto. Auto tries usable OpenCL GPUs in enumeration order and
 falls back to CPU only without an explicit device request. GPU requires
@@ -667,7 +766,8 @@ stake deposits are not supplied by this coordinator; any mandatory stake
 requirements still apply. With the default testnet rules this coordinator
 can mine through height 10. At height 11 it cannot produce a valid block
 because the required deposit is missing. A candidate format rejection
-can have this cause.
+can have this cause. For a longer experiment without deposits, raise
+`--test-stake-activation-height` on every peer.
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
 on loss of synchronization, maintenance failure or pending block activation.
@@ -690,7 +790,7 @@ emit a WARN immediately and on reason changes, then a counted summary
 every 30 seconds for repeated failures. Delivering a valid job emits one
 recovery INFO. Candidate errors do not consume worker restart attempts;
 ambiguous body-format rejection is not reported as insufficient stake.
-The 200 ms polling interval is unchanged.
+The coordinator checks the node state every 200 ms while it waits.
 
 An explicit unavailable backend/device error is fatal without retries. Other
 worker startup, protocol or proof failures allow at most three launches
@@ -699,6 +799,25 @@ the node and returns exit code 1. On shutdown the daemon cancels active
 work, requests worker shutdown, and closes and reaps the process even
 after timeout. Fixed diagnostics use the `mining` log component. Arbitrary
 child stderr is discarded rather than mixed into daemon logs.
+
+## Testing
+
+Run both build profiles from this directory:
+
+```sh
+go test ./...
+go test -tags testnet ./...
+```
+
+The testnet profile contains most integration tests. Set
+`GALBEN_TEST_MINER_PATH` to the absolute path of the release worker to enable
+the `TestRust` tests, which run a real child process. The tests for physical
+GPUs also need `GALBEN_TEST_OPENCL_DEVICE` with a device index.
+
+```sh
+GALBEN_TEST_MINER_PATH=/absolute/path/galben-miner \
+  go test -tags testnet -count=1 -v -run '^TestRust' ./internal/...
+```
 
 ## License
 
