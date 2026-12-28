@@ -148,6 +148,8 @@ func TestWorkerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log.Name())
+	// The instrumented subprocess intentionally has an empty environment.
+	data = bytes.TrimSuffix(data, []byte("warning: GOCOVERDIR not set, no coverage data emitted\n"))
 	if err != nil || string(data) != "worker ready\n" {
 		t.Fatal(err, string(data))
 	}

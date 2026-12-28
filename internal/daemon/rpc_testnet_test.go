@@ -22,6 +22,11 @@ import (
 )
 
 func TestLocalRPCNodeLifecycle(t *testing.T) {
+	t.Run("node", func(t *testing.T) { testLocalRPC(t, false) })
+	t.Run("wallet", func(t *testing.T) { testLocalRPC(t, true) })
+}
+
+func testLocalRPC(t *testing.T, withWallet bool) {
 	socket, file, tokens := rpcTestFiles(t)
 	probe, err := net.Listen("unix", filepath.Join(filepath.Dir(socket), "probe"))
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
@@ -34,6 +39,21 @@ func TestLocalRPCNodeLifecycle(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "node")
 	args, _ := walletNodeArgs(t, data)
 	args = append(args, "--rpc", "--rpc-socket", socket, "--rpc-credentials-file", file)
+	if withWallet {
+		dir := t.TempDir()
+		pass := filepath.Join(dir, "password")
+		if err := os.WriteFile(pass, []byte("test-wallet-password"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		files := []string{"--wallet", "--wallet-file", filepath.Join(dir, "wallet"), "--wallet-password-file", pass}
+		create := []string{"--node=false", "--offline", "--wallet-action=create", "--wallet-recovery-file", filepath.Join(dir, "recovery")}
+		var diagnostic bytes.Buffer
+		if code := Run(t.Context(), append(create, files...), io.Discard, &diagnostic); code != ExitSuccess {
+			t.Fatal(code, diagnostic.String())
+		}
+		args = append(args, files...)
+		args = append(args, "--tx-index", "--address-index")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var out, logs bytes.Buffer
@@ -109,8 +129,16 @@ func TestLocalRPCNodeLifecycle(t *testing.T) {
 	if r := call("mining", "mining.status", 200); r.Result.(map[string]any)["Enabled"] != false {
 		t.Fatal(r)
 	}
-	if r := call("wallet", "wallet.status", 200); r.Result.(map[string]any)["Enabled"] != false {
+	if r := call("wallet", "wallet.status", 200); r.Result.(map[string]any)["Enabled"] != withWallet {
 		t.Fatal(r)
+	}
+	if withWallet {
+		for _, method := range []string{"wallet.addresses", "wallet.balance", "wallet.history", "wallet.pending"} {
+			call("read", method, 403)
+			if r := call("wallet", method, 200); r.Error != nil || r.Result == nil {
+				t.Fatal(method, r)
+			}
+		}
 	}
 	call("stop", "stop", 200)
 	select {
@@ -155,9 +183,9 @@ func TestRPCNodeMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
-	handler := rpcHandler(arguments{}, n, nil)
+	handler := rpcRequestHandler(arguments{}, n, nil)
 	for _, method := range []string{"status", "peers", "sync", "blockchain.info", "mempool.info", "mining.status", "wallet.status"} {
-		value, err := handler(ctx, method)
+		value, err := handler(ctx, rpc.Request{Version: rpc.Version, Method: method})
 		if err != nil || value == nil {
 			t.Fatal(method, err)
 		}
@@ -187,7 +215,7 @@ func TestRPCNodeMethods(t *testing.T) {
 		}
 	}
 	cancel()
-	if _, err := handler(ctx, "status"); !errors.Is(err, context.Canceled) {
+	if _, err := handler(ctx, rpc.Request{Version: rpc.Version, Method: "status"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

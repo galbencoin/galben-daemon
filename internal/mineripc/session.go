@@ -38,16 +38,6 @@ type Session struct {
 	backend      byte
 }
 
-// Start launches the specified executable directly, with no inherited secrets.
-func Start(ctx context.Context, path string, diagnostics *os.File) (*Session, error) {
-	return start(ctx, path, nil, diagnostics, timeout)
-}
-
-// StartCPU supplies only public backend and thread preferences to the worker.
-func StartCPU(ctx context.Context, path, backend string, threads uint64, diagnostics *os.File) (*Session, error) {
-	return StartMiner(ctx, path, backend, threads, "", diagnostics)
-}
-
 // StartMiner sends only public preferences and checks the selected capability.
 func StartMiner(ctx context.Context, path, backend string, threads uint64, device string, diagnostics *os.File) (*Session, error) {
 	args := []string{"--backend", backend, "--threads", strconv.FormatUint(threads, 10)}
@@ -75,7 +65,10 @@ func (s *Session) Backend() string {
 func start(ctx context.Context, path string, args []string, diagnostics *os.File, limit time.Duration) (*Session, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = []string{}
-	cmd.Stderr = diagnostics
+	isolateWorker(cmd)
+	if diagnostics != nil {
+		cmd.Stderr = diagnostics
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

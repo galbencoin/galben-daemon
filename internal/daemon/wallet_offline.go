@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
-	"os"
 
 	"galben.org/wallet"
 )
@@ -34,15 +32,7 @@ func runOfflineWallet(ctx context.Context, m modeOptions, network wallet.Network
 			}
 		}
 	} else {
-		// Protect the lock as well as the existing encrypted wallet and password.
-		if err = checkDistinctWalletFiles([]string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile}); err == nil {
-			if _, e := privateWalletFile(m.walletFile + ".lock"); e != nil && !errors.Is(e, os.ErrNotExist) {
-				err = e
-			}
-		}
-		if err == nil {
-			w, err = openWallet(m, cfg)
-		}
+		w, err = openWallet(m, cfg)
 	}
 	if err != nil {
 		log.Error("Offline wallet open or provisioning failed", "reason", walletReason(err))

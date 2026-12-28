@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,8 +113,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	diagnostic := logging.New(stderr, "error", a.logFormat).With("component", "daemon")
 	switch {
 	case a.help:
-		flags.SetOutput(stdout)
+		out := bufio.NewWriter(stdout)
+		flags.SetOutput(out)
 		flags.Usage()
+		if err := out.Flush(); err != nil {
+			diagnostic.Error("Write help failed")
+			return ExitOperational
+		}
 		return ExitSuccess
 	case a.version:
 		if _, err := fmt.Fprintf(stdout, "galbend %s network=%s protocol=%d\n", buildVersion(), node.CompiledNetwork(), node.ProtocolVersion); err != nil {
@@ -136,6 +142,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return ExitOperational
 		}
 		return ExitSuccess
+	}
+	if nodeLogConflict(a.config.DataDir, a.logs.LogFile) {
+		diagnostic.Error("Log files must be outside node network directories")
+		return ExitUsage
 	}
 	if a.modes.Wallet && walletLogConflict(a.modes, a.logs.LogFile) {
 		diagnostic.Error("Wallet files must not be log files or log archives")
@@ -187,10 +197,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
-	var stopRPC context.CancelFunc
+	var stopRPC context.CancelCauseFunc
 	if a.modes.RPC {
-		ctx, stopRPC = context.WithCancel(ctx)
-		defer stopRPC()
+		ctx, stopRPC = context.WithCancelCause(ctx)
+		defer stopRPC(nil)
 	}
 	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
 	if a.consensus != nil {
@@ -305,19 +315,13 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	}
 	var rpcServer *rpc.Server
 	if code == ExitSuccess && a.modes.RPC && ctx.Err() == nil {
-		rpcServer, err = startRPC(a, n, localWallet, stopRPC)
+		rpcServer, err = startRPC(a, n, localWallet, func() { stopRPC(nil) })
 		if err != nil {
 			log.Error("Start RPC failed")
 			code = ExitOperational
 		} else {
 			log.Info("Local RPC started")
-			go func() {
-				select {
-				case <-rpcServer.Done():
-					stopRPC()
-				case <-ctx.Done():
-				}
-			}()
+			go watchRPC(ctx, rpcServer.Done(), stopRPC)
 		}
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
@@ -336,6 +340,10 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		<-ctx.Done()
 	}
 	if rpcServer != nil {
+		if errors.Is(context.Cause(ctx), errRPCStopped) {
+			log.Error("Local RPC stopped unexpectedly")
+			code = ExitOperational
+		}
 		if err := rpcServer.Close(); err != nil {
 			log.Error("Close RPC failed")
 			code = ExitOperational

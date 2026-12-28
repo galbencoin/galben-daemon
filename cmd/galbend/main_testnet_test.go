@@ -19,7 +19,7 @@ import (
 )
 
 func TestSignals(t *testing.T) {
-	l, err := net.Listen("tcp4", "0.0.0.0:0")
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestDaemonSignalWorker(t *testing.T) {
 	if dir == "" {
 		t.Skip("subprocess only")
 	}
-	os.Args = []string{"galbend", "--data-dir", dir, "--p2p-port", os.Getenv("GALBEN_TEST_DAEMON_PORT"), "--min-free-disk-gib=0", "--db-cache-mib=4", "--log-format=json"}
+	os.Args = []string{"galbend", "--data-dir", dir, "--p2p-port", os.Getenv("GALBEN_TEST_DAEMON_PORT"), "--p2p-local-only", "--p2p-listen-address=127.0.0.1", "--min-free-disk-gib=0", "--db-cache-mib=4", "--log-format=json"}
 	if code := run(); code != 0 {
 		t.Fatal("daemon exit code", code)
 	}

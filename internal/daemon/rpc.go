@@ -36,17 +36,24 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 }
 
 func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Server, error) {
+	timeout := 3 * time.Second
+	if w != nil {
+		// Chain-dependent wallet requests synchronize the full history.
+		timeout = 15 * time.Second
+	}
 	return rpc.Start(rpc.Config{
-		Socket: a.modes.rpcSocket, Credentials: a.rpcCredentials, Timeout: 3 * time.Second, Stop: stop,
+		Socket: a.modes.rpcSocket, Credentials: a.rpcCredentials, Timeout: timeout, Stop: stop,
 		RequestHandler: rpcRequestHandler(a, n, w),
 	})
 }
 
-// Preserve the parameterless adapter for existing consumers.
-func rpcHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.Handler {
-	handler := rpcRequestHandler(a, n, w)
-	return func(ctx context.Context, method string) (any, error) {
-		return handler(ctx, rpc.Request{Version: rpc.Version, Method: method})
+var errRPCStopped = errors.New("local RPC stopped unexpectedly")
+
+func watchRPC(ctx context.Context, done <-chan struct{}, cancel context.CancelCauseFunc) {
+	select {
+	case <-done:
+		cancel(errRPCStopped)
+	case <-ctx.Done():
 	}
 }
 

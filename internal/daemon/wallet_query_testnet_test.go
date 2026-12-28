@@ -20,6 +20,7 @@ import (
 
 	"galben.org/node"
 	api "galben.org/node/walletapi"
+	"galben.org/rpc"
 	"galben.org/wallet"
 )
 
@@ -63,6 +64,34 @@ func TestWalletQueriesAndStake(t *testing.T) {
 	}
 	defer w.Close()
 	source := w.Addresses()[0].Address
+	handler := rpcRequestHandler(arguments{config: cfg}, n, w)
+	call := func(method string, params *rpc.Params) any {
+		t.Helper()
+		result, err := handler(ctx, rpc.Request{Version: rpc.Version, Method: method, Params: params})
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		return result
+	}
+	limit := 1
+	page := &rpc.Params{Limit: &limit}
+	if got := call("wallet.addresses", page).(walletAddressesResult); len(got.Addresses) != 1 || got.Addresses[0].Address != source || got.Limit != limit {
+		t.Fatal(got)
+	}
+	if got := call("wallet.balance", &rpc.Params{Address: &source}).(walletBalanceResult); got.Address != source || got.Balance.Total != "0.00000000" {
+		t.Fatal(got)
+	}
+	if got := call("wallet.history", page).(walletHistoryResult); len(got.Records) != 0 || got.Limit != limit {
+		t.Fatal(got)
+	}
+	other, _ := api.Encode(api.Address{43})
+	if _, err := handler(ctx, rpc.Request{Method: "wallet.balance", Params: &rpc.Params{Address: &other}}); !errors.Is(err, rpc.ErrInvalidParams) {
+		t.Fatal("unowned address accepted", err)
+	}
+	disabled := rpcRequestHandler(arguments{}, n, w)
+	if _, err := disabled(ctx, rpc.Request{Method: "wallet.history"}); !errors.Is(err, rpc.ErrWalletIndexes) {
+		t.Fatal("missing index accepted", err)
+	}
 	query := func(w *wallet.Wallet, action string, target any) {
 		t.Helper()
 		m.walletAction = action
@@ -97,6 +126,9 @@ func TestWalletQueriesAndStake(t *testing.T) {
 	now.Store(max(now.Load(), r.Timestamp+1))
 	if err := w.BroadcastGenesisWithdrawal(r.ID); err != nil {
 		t.Fatal(err)
+	}
+	if got := call("wallet.pending", page).(walletHistoryResult); len(got.Records) != 1 || got.Records[0].Status != wallet.StatusPending {
+		t.Fatal(got)
 	}
 	var history struct{ Records []walletRecordView }
 	query(w, "pending", &history)

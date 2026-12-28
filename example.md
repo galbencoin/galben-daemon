@@ -23,6 +23,18 @@ chmod 600 ./testnet_workspace/wallets/*.pass
   --log-level info
 ```
 
+View wallet addr:
+
+```bash
+./galbend-testnet \
+  --data-dir ./testnet_workspace/node-b \
+  --wallet \
+  --wallet-action inspect \
+  --wallet-file ./testnet_workspace/wallets/wallet-b.wallet \
+  --wallet-password-file ./testnet_workspace/wallets/b.pass \
+  --log-level info
+```
+
 Start two nodes:
 
 ```bash
@@ -34,8 +46,8 @@ Start two nodes:
   --wallet --wallet-file ./testnet_workspace/wallets/wallet-a.wallet \
   --wallet-password-file ./testnet_workspace/wallets/a.pass \
   --mining \
-  --miner-path /ruta/a/galben-miner/target/release/galben-miner \
-  --mining-address PAYOUT_ADDR_A \
+  --miner-path ../galben-miner/target/release/galben-miner \
+  --mining-address "glb1XFImD_YvUjNRKtPXkymxyCtV30hDIeCYVJDLcbia9cPRhfOiTaHDACVCUDK7Gggf6WEpww" \
   --miner-backend cpu \
   --miner-threads 2 \
   --log-level info
@@ -45,7 +57,7 @@ Start two nodes:
   --data-dir ./testnet_workspace/node-b \
   --p2p-port 28445 \
   --p2p-local-only \
-  --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/PEER_ID_A \
+  --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/12D3KooWP93K519rpPcoZcR4J1ZSAeL1AuuNmUaxbpvJ1qua4djE \
   --wallet --wallet-file ./testnet_workspace/wallets/wallet-b.wallet \
   --wallet-password-file ./testnet_workspace/wallets/b.pass \
   --log-level info
@@ -54,8 +66,8 @@ Start two nodes:
 Check balance:
 
 ```bash
-./galben-cli \
+../galben-cli/galben-cli \
   --socket ./testnet_workspace/rpc/node-b.sock \
   --token-file ./testnet_workspace/rpc/token.json \
-  wallet balance --address ADDR_B
+  wallet balance --address "glb1-bjLiPMqXiRwyoNJexffSO6CVe291tW9yH2fML9YZto9tSBhquCCrXTVIG7OZivrGMYmhA"
 ```

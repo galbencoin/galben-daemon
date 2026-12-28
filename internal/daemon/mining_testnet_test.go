@@ -325,7 +325,7 @@ func TestMiningRealWorkerRestart(t *testing.T) {
 	s := &coordinatorFixture{ready: true}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	err := coordinateMining(t.Context(), s, func(ctx context.Context) (miningWorker, error) {
-		w, err := mineripc.Start(ctx, path, nil)
+		w, err := mineripc.StartMiner(ctx, path, "auto", 0, "", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -356,7 +356,7 @@ func TestMiningInvalidWorker(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	err = coordinateMining(t.Context(), nodeMiningSource{m}, func(ctx context.Context) (miningWorker, error) {
-		w, err := mineripc.Start(ctx, path, nil)
+		w, err := mineripc.StartMiner(ctx, path, "auto", 0, "", nil)
 		if err != nil {
 			return nil, err
 		}

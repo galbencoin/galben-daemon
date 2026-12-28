@@ -123,3 +123,28 @@ func TestWalletLogConflict(t *testing.T) {
 		t.Fatal("hard-link alias accepted")
 	}
 }
+
+func TestWalletLockValidation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ACL verification is not implemented")
+	}
+	dir := t.TempDir()
+	m := modeOptions{walletFile: filepath.Join(dir, "wallet"), walletPasswordFile: filepath.Join(dir, "pass")}
+	lock := m.walletFile + ".lock"
+	if err := os.WriteFile(lock, []byte("marker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lock, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openWallet(m, wallet.Config{}); !errors.Is(err, errWalletPermissions) {
+		t.Fatal("public lock accepted", err)
+	}
+	m.walletPasswordFile = lock
+	if _, err := openWallet(m, wallet.Config{}); !errors.Is(err, errWalletFileConflict) {
+		t.Fatal("lock alias accepted", err)
+	}
+	if data, err := os.ReadFile(lock); err != nil || string(data) != "marker" {
+		t.Fatal("lock changed", err)
+	}
+}

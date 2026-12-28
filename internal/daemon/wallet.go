@@ -83,6 +83,13 @@ func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 }
 
 func openWallet(m modeOptions, cfg wallet.Config) (*wallet.Wallet, error) {
+	lock := m.walletFile + ".lock"
+	if err := checkDistinctWalletFiles([]string{m.walletFile, lock, m.walletPasswordFile}); err != nil {
+		return nil, err
+	}
+	if _, err := privateWalletFile(lock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	info, err := privateWalletFile(m.walletFile)
 	if err != nil {
 		return nil, err

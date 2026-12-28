@@ -16,21 +16,18 @@ Mainnet startup is disabled until the genesis and consensus calibration are
 approved; informational commands are still available. When building from an
 archive without valid VCS metadata, use `-buildvcs=false`.
 
-The P2P service version is published. The node, wallet and RPC dependencies
-remain provisional until revisions with the required APIs are published. In a temporary
-workspace that contains all Galben modules, from the common repository root:
+The module uses the revisions pinned in `go.mod` and verified by `go.sum`.
+To test local changes across a full source checkout instead, run the
+following from the common parent of the Galben repositories. Skip the
+first command if a workspace already exists.
 
 ```sh
-go work use ./galben-daemon ./galben-node ./galben-wallet ./galben-rpc
-go work edit -replace=galben.org/node@v0.0.0=./galben-node
-go work edit -replace=galben.org/rpc@v0.0.0=./galben-rpc
-go work edit -replace=galben.org/wallet@v0.0.0=./galben-wallet
-# Optional local P2P service development:
-# go work use ./galben-p2p-service
+go work init
+for module in ./galben-*/go.mod; do go work use "${module%/go.mod}"; done
 ```
 
-Replace these provisional module versions with the published revisions when
-available. Do not commit local replacements or the development workspace.
+Keep the development workspace local. Use `GOWORK=off` to check the
+pinned dependencies independently.
 
 ## Usage
 
@@ -104,7 +101,16 @@ tip changes or indexes are missing. Wallet addresses can be listed without
 those indexes. Only page-sized public address and transaction records are
 returned; private labels and raw transaction bytes are excluded.
 
+The server timeout is 3 seconds without a wallet and 15 seconds with a
+wallet, for all methods on that socket. The CLI defaults to 8 seconds.
+Use `--timeout 20s` on the client for longer requests. Balance, history and
+pending calls synchronize the full wallet before pagination. Large histories
+or concurrent calls can still time out. The wallet file limit is 128 MiB.
+
 ### Open and close a local wallet
+
+The wallet, password and adjacent `.lock` must be distinct. Any existing
+lock must be a private regular file, both online and offline.
 
 On a POSIX system, use an existing encrypted wallet and a private,
 regular password file containing exactly the password bytes (1–4096 bytes,
@@ -513,6 +519,10 @@ errors remain visible even if the filter excludes `daemon`.
 ```
 
 Use a dedicated file per process in an existing, trusted directory.
+Keep logs outside `<data-dir>/mainnet` and `<data-dir>/testnet`. Both
+trees are reserved for node state, including keys and database files.
+The daemon checks the log directory before opening or rotating files.
+
 `--log-file` appends a copy of the filtered stream. On Unix new files use
 0600 and existing files must be private regular files with one link.
 Symlinks are rejected. The default limit is 100 MiB per file and **five
@@ -565,7 +575,7 @@ The effective configuration includes `P2PBootstrap`.
 
 ### Two local processes (Unix testnet)
 
-Run from this module with the workspace above:
+Run from this module:
 
 ```sh
 go test -tags testnet -count=1 -v -run '^TestTwoProcesses$' ./cmd/galbend
@@ -654,7 +664,10 @@ back it up; losing it changes the block signer. Do not copy it to multiple
 independent miners. The payout address is independent of this signer and
 the P2P identity; no payout private key is required. Wallet-controlled
 stake deposits are not supplied by this coordinator; any mandatory stake
-requirements still apply.
+requirements still apply. With the default testnet rules this coordinator
+can mine through height 10. At height 11 it cannot produce a valid block
+because the required deposit is missing. A candidate format rejection
+can have this cause.
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
 on loss of synchronization, maintenance failure or pending block activation.
