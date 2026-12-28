@@ -42,3 +42,4 @@ dist
 /galbend-testnet
 /.cache/
 /.toolchain/
+/testnet_workspace
