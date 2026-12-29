@@ -148,3 +148,13 @@ func TestWalletLockValidation(t *testing.T) {
 		t.Fatal("lock changed", err)
 	}
 }
+
+func TestWalletStorageReasons(t *testing.T) {
+	// The storage reason has priority over the cause that it contains.
+	if got := walletReason(errors.Join(wallet.ErrUncertain, os.ErrPermission)); !strings.Contains(got, "durability") {
+		t.Fatal(got)
+	}
+	if got := walletReason(wallet.ErrFileSize); !strings.Contains(got, "size limit") {
+		t.Fatal(got)
+	}
+}

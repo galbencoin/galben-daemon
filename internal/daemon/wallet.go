@@ -126,6 +126,10 @@ func walletReason(err error) string {
 		return "network or genesis mismatch"
 	case errors.Is(err, wallet.ErrBusy):
 		return "wallet in use"
+	case errors.Is(err, wallet.ErrFileSize):
+		return "wallet file size limit reached"
+	case errors.Is(err, wallet.ErrUncertain):
+		return "wallet file saved without confirmed durability; check the storage"
 	case errors.Is(err, errWalletPlatform):
 		return "wallet file permission verification is unavailable on this platform"
 	case errors.Is(err, errWalletFileConflict):
