@@ -24,7 +24,7 @@ func TestAllOperationalFlags(t *testing.T) {
 		"--data-dir", dir, "--prune-gib=5", "--min-free-disk-gib=0", "--db-cache-mib=32",
 		"--tx-index", "--address-index", "--mempool-mib=128", "--max-concurrent-validations=3",
 		"--max-pending-blocks=64", "--max-pending-memory-mib=256", "--signature-workers=4",
-		"--p2p-port=28445", "--p2p-memory-mib=600", "--p2p-upload-mib-per-second=8",
+		"--p2p-port=28445", "--p2p-memory-mib=900", "--p2p-upload-mib-per-second=8",
 		"--p2p-download-mib-per-second=16", "--p2p-max-peers=90", "--p2p-max-inbound=51",
 		"--p2p-max-outbound=23", "--p2p-min-outbound=11", "--p2p-max-peers-per-ip=3",
 		"--p2p-max-outbound-peers-per-ipv4-subnet=4", "--p2p-max-outbound-peers-per-ipv6-subnet=5",
@@ -43,7 +43,7 @@ func TestAllOperationalFlags(t *testing.T) {
 	want.TxIndex, want.AddressIndex = true, true
 	want.Validation = node.ValidationConfig{MaxConcurrentBlockValidations: 3, MaxPendingBlocks: 64, MaxPendingMemoryMiB: 256, SignatureWorkers: 4}
 	want.P2P = node.P2PConfig{
-		Port: 28445, MemoryMiB: 600, UploadMiBPerSecond: 8, DownloadMiBPerSecond: 16,
+		Port: 28445, MemoryMiB: 900, UploadMiBPerSecond: 8, DownloadMiBPerSecond: 16,
 		MaxPeers: 90, MaxInbound: 51, MaxOutbound: 23, MinOutbound: 11, MaxPeersPerIP: 3,
 		MaxOutboundPeersPerIPv4Subnet: 4, MaxOutboundPeersPerIPv6Subnet: 5, MaxKnownPeers: 800,
 		MaxSyncPeers: 6, MaxConcurrentBlockDownloads: 7, MaxPendingHeaders: 900, MaxRequestRetries: 9,

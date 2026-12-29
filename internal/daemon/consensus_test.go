@@ -57,10 +57,10 @@ func TestConsensusFlags(t *testing.T) {
 			t.Fatal(data, err)
 		}
 	}
-	check(1000, 105120)
+	check(10, 105120)
 	check(2, 105120, "--test-base-difficulty=2")
-	check(1000, 1, "--test-difficulty-growth-interval", "1")
+	check(10, 1, "--test-difficulty-growth-interval", "1")
 	check(math.MaxUint64, math.MaxUint64, "--test-base-difficulty=18446744073709551615", "--test-difficulty-growth-interval=18446744073709551615")
 	run(ExitUsage, "--test-base-difficulty=1")
-	check(1000, 105120)
+	check(10, 105120)
 }

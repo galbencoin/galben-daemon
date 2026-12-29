@@ -115,9 +115,9 @@ P2P options:
 | `--p2p-listen-address` | Empty | Literal IPv4 or IPv6 address. Empty selects both families, with optional IPv6. |
 | `--p2p-local-only` | false | Restricts P2P to loopback. Testnet only. |
 | `--p2p-port` | 28444 | TCP and UDP port |
-| `--p2p-memory-mib` | 768 | Memory for transfers and block reconstruction. Minimum 272. |
-| `--p2p-upload-mib-per-second` | 0 | Upload limit. 0 disables it. |
-| `--p2p-download-mib-per-second` | 0 | Download limit. 0 disables it. |
+| `--p2p-memory-mib` | 1024 | Transfer and reconstruction budget in MiB, including block snapshots and decoded data. Minimum 818 on linux/amd64. |
+| `--p2p-upload-mib-per-second` | 0 | Direct request and response upload limit in MiB/s. 0 disables it. |
+| `--p2p-download-mib-per-second` | 0 | Direct request and response download limit in MiB/s. 0 disables it. |
 | `--p2p-max-peers` | 64 | Total connections |
 | `--p2p-max-inbound` | 48 | Inbound connections |
 | `--p2p-max-outbound` | 16 | Outbound connections |
@@ -131,7 +131,7 @@ P2P options:
 | `--p2p-max-pending-headers` | 5000 | Pending headers |
 | `--p2p-max-request-retries` | 3 | Retries after the initial request |
 | `--p2p-headers-timeout-seconds` | 15 | Header request timeout |
-| `--p2p-block-download-idle-timeout-seconds` | 30 | Maximum time without receiving data |
+| `--p2p-block-download-idle-timeout-seconds` | 30 | Full block progress window (8 KiB/s) and per-chunk write timeout |
 | `--p2p-block-download-timeout-seconds` | 600 | Complete block timeout. Not lower than the idle timeout. |
 | `--p2p-mempool-sync` | true | Mempool synchronization |
 | `--p2p-mempool-sync-peers` | 3 | Peers per mempool synchronization |
@@ -140,6 +140,9 @@ P2P options:
 | `--p2p-transaction-timeout-seconds` | 10 | Transaction request timeout |
 | `--p2p-bootstrap` | None | Seed multiaddress with peer ID. Repeatable, testnet only. |
 | `--p2p-mdns` | false | LAN multicast discovery. Testnet only. |
+
+The transfer rate limits exclude GossipSub, DHT, mDNS, ping and transport overhead.
+Increase older explicit `--p2p-memory-mib` values below the minimum before starting the node.
 
 The sum of `--p2p-max-inbound` and `--p2p-min-outbound` cannot exceed
 `--p2p-max-peers`. `--mining-refresh-seconds` is described with the mining
@@ -515,7 +518,7 @@ address associations and any redirected JSON. `--print-config` reports
 
 ### Experimental testnet difficulty
 
-Only testnet builds register `--test-base-difficulty` (default 1000, minimum
+Only testnet builds register `--test-base-difficulty` (default 10, minimum
 2) and `--test-difficulty-growth-interval` (default 105120 blocks, minimum
 1). Both take unsigned 64-bit integers. Omit either flag to keep its
 compiled default. Check `TestnetConsensus` in `--print-config` or the
@@ -523,13 +526,16 @@ compiled default. Check `TestnetConsensus` in `--print-config` or the
 
 Use the same values on every peer and repeat them on restart. The database
 records both difficulty values when it is created. Opening the same data
-directory with other values fails and returns exit code 1. Choose fresh data
-directories for each experiment and keep earlier directories intact. The
-genesis, ChainID and network identity stay unchanged. The daemon does not
-negotiate these settings: peers using different values can connect and
-disagree about block validity.
+directory with other values fails and returns exit code 1. For changes to
+consensus, including the switch from base difficulty 1,000 to 10, build a
+separate testnet with a distinct ChainID and a new matching signed genesis.
+Use empty data directories and keep earlier directories intact. The flags
+leave the embedded network identity unchanged. The daemon does not negotiate
+these settings. Peers using different values can connect and disagree about
+block validity.
 
-For example, run the following in separate terminals. Replace PEER_ID_A
+After provisioning an isolated testnet for these values, run the following
+in separate terminals. Replace PEER_ID_A
 with the first process's PeerID.
 
 ```sh
@@ -563,9 +569,9 @@ The reconstruction timeout controls local provisional priority from first
 receipt. Repeated announcements do not extend it. The other seven settings
 govern ordinary block validity. Use matching rules on every peer and on
 restart. Peers do not negotiate these values or store them in the database,
-so the daemon cannot detect a change on restart. Start with fresh directories
-when changing rules. The genesis, ChainID, wire format and transport ceilings
-remain unchanged.
+so the daemon cannot detect a change on restart. Follow the isolation
+requirements above when changing consensus rules. The flags leave the
+genesis, ChainID, wire format and transport ceilings unchanged.
 
 ### Diagnostics and rotation
 
