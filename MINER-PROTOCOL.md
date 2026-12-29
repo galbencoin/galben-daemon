@@ -18,8 +18,8 @@ environment variables or extra file descriptors. Auto tries GPU then CPU
 only if no explicit device was requested. No preferences are carried in frames. The child reads requests from stdin, writes responses
 to stdout and sends diagnostics only to stderr. Flush each complete frame.
 Do not start subprocesses or retain copies of these handles. The child
-must terminate on stdin EOF. Process isolation here is a protocol boundary,
-not an operating system sandbox.
+must terminate on stdin EOF, even if its search cannot be stopped. Process
+isolation here is a protocol boundary, not an operating system sandbox.
 
 All integers are unsigned and big-endian. There is no padding. Read exactly
 the indicated bytes, even when a read splits an integer or combines frames.
@@ -67,8 +67,10 @@ G rejects a CPU capability after an explicit GPU/device request or a GPU
 capability after an explicit CPU request. An unavailable requested device
 returns ERROR 2 and is not silently substituted. GPU startup (including
 compilation and the device self-test) must meet the existing handshake
-deadline. GPU searches use finite batches; a stuck driver is handled by
-the existing IPC timeout/kill policy, not by changing job validity.
+deadline. After a startup timeout or unexpected exit in auto mode without
+a device, G requests `cpu` for later launches. GPU searches use finite
+batches; a stuck driver is handled by the existing IPC timeout/kill policy,
+not by changing job validity.
 
 The first solution ends the active request. When reading for a later job,
 G drops late STATS and SOLUTION frames with lower IDs, including duplicates.
@@ -79,7 +81,9 @@ failure. Call `Close` on every exit path to reap the direct child.
 
 Allow five seconds for the complete handshake, each outbound request, each
 `Next` call and the complete shutdown including exit. W must send STATS at
-least once per second while searching unless it returns a solution first.
+least once per second while its count increases, unless it returns a
+solution first. W must not repeat a count: a search without progress has to
+exceed the read deadline.
 Stale events do not reset a read deadline. A timeout or parent cancellation
 aborts the stream. An idle worker waits for input. No heartbeat is required
 between jobs.

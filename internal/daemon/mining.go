@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"time"
 
@@ -47,19 +48,58 @@ type miningWorker interface {
 
 type workerFactory func(context.Context) (miningWorker, error)
 
+// minerStart launches one worker and returns the backend that it selected.
+type minerStart func(ctx context.Context, backend string) (miningWorker, string, error)
+
 // Retain the single session owner. A healthy worker reports at least once
 // per second; a blocked stream is aborted by the five-second IPC deadline.
 func runMining(ctx context.Context, source miningSource, path, backend string, threads uint64, device string, log *slog.Logger) error {
-	return coordinateMining(ctx, source, func(c context.Context) (miningWorker, error) {
+	start := func(c context.Context, backend string) (miningWorker, string, error) {
 		// The child is trusted but its arbitrary stderr is not a daemon log.
 		// Keep it separate from protocol stdout; report fixed diagnostics here.
 		w, err := mineripc.StartMiner(c, path, backend, threads, device, nil)
 		if err != nil {
+			return nil, "", err
+		}
+		return w, w.Backend(), nil
+	}
+	return coordinateMining(ctx, source, selectMiner(start, backend, device, log), log, time.Second, miningPoll)
+}
+
+// selectMiner keeps the requested backend for every launch, except in auto
+// mode without a device. A GPU driver that stalls or kills the worker cannot
+// report an error, so the worker never reaches its own CPU fallback. Select
+// CPU here after such a startup, and for the last launch if the previous one
+// was lost while using a GPU. The choice lasts until the daemon restarts.
+func selectMiner(start minerStart, backend, device string, log *slog.Logger) workerFactory {
+	log = log.With("component", "mining")
+	auto := backend == "auto" && device == ""
+	selected, launches := "", 0
+	return func(ctx context.Context) (miningWorker, error) {
+		launches++
+		if auto && selected == "gpu" && launches == miningAttempts {
+			log.Warn("GPU mining failed repeatedly; using CPU until restart")
+			auto, backend = false, "cpu"
+		}
+		w, name, err := start(ctx, backend)
+		selected = name
+		if err != nil {
+			// Other errors, such as a missing executable, do not depend on
+			// the backend.
+			timeout := errors.Is(err, context.DeadlineExceeded)
+			if auto && (timeout || errors.Is(err, io.ErrUnexpectedEOF)) {
+				cause := "unexpected_exit"
+				if timeout {
+					cause = "timeout"
+				}
+				log.Warn("Automatic miner startup failed; using CPU until restart", "cause", cause)
+				auto, backend = false, "cpu"
+			}
 			return nil, err
 		}
-		log.With("component", "mining").Info("Miner backend selected", "backend", w.Backend())
+		log.Info("Miner backend selected", "backend", name)
 		return w, nil
-	}, log, time.Second, miningPoll)
+	}
 }
 
 func coordinateMining(ctx context.Context, source miningSource, start workerFactory, log *slog.Logger, retry, poll time.Duration) error {

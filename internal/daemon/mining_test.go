@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +181,63 @@ func TestMiningDeviceUnavailable(t *testing.T) {
 	}, log, time.Millisecond, time.Millisecond)
 	if !errors.Is(err, mineripc.WorkerError(2)) || count != 1 || !strings.Contains(logs.String(), "backend or device unavailable") {
 		t.Fatal(err, count, logs.String())
+	}
+}
+
+func TestMinerSelection(t *testing.T) {
+	timeout, exit := context.DeadlineExceeded, io.ErrUnexpectedEOF
+	startup, search := "Automatic miner startup failed", "GPU mining failed repeatedly"
+	for _, tc := range []struct {
+		name, backend, device string
+		// Startup error of each launch that does not request CPU. A nil error
+		// selects the GPU and then fails during the search.
+		gpu      []error
+		cpu      error
+		launches []string
+		warning  string
+		stopped  bool
+	}{
+		{"startup timeout", "auto", "", []error{timeout}, nil, []string{"auto", "cpu"}, startup, true},
+		{"startup exit", "auto", "", []error{exit}, nil, []string{"auto", "cpu"}, startup, true},
+		{"search failures", "auto", "", []error{nil, nil}, nil, []string{"auto", "auto", "cpu"}, search, true},
+		{"search then startup", "auto", "", []error{nil, timeout}, nil, []string{"auto", "auto", "cpu"}, startup, true},
+		{"CPU also fails", "auto", "", []error{timeout}, exit, []string{"auto", "cpu", "cpu"}, startup, false},
+		{"not backend related", "auto", "", []error{os.ErrNotExist, os.ErrNotExist, os.ErrNotExist}, nil, []string{"auto", "auto", "auto"}, "", false},
+		{"explicit device", "auto", "0", []error{timeout, exit, nil}, nil, []string{"auto", "auto", "auto"}, "", false},
+		{"explicit GPU", "gpu", "", []error{nil, nil, nil}, nil, []string{"gpu", "gpu", "gpu"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var logs bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logs, nil))
+			var launches []string
+			start := func(_ context.Context, backend string) (miningWorker, string, error) {
+				launches = append(launches, backend)
+				if backend == "cpu" {
+					if tc.cpu != nil {
+						return nil, "", tc.cpu
+					}
+					// A healthy CPU worker runs until the daemon stops.
+					return &scriptedMiner{next: func(w *scriptedMiner) (mineripc.Event, error) {
+						cancel()
+						return mineripc.Event{JobID: w.id}, nil
+					}}, "cpu", nil
+				}
+				if err := tc.gpu[len(launches)-1]; err != nil {
+					return nil, "", err
+				}
+				return &scriptedMiner{next: func(*scriptedMiner) (mineripc.Event, error) { return mineripc.Event{}, timeout }}, "gpu", nil
+			}
+			err := coordinateMining(ctx, &coordinatorFixture{ready: true}, selectMiner(start, tc.backend, tc.device, log), log, time.Millisecond, time.Millisecond)
+			if (err == nil) != tc.stopped || !slices.Equal(launches, tc.launches) {
+				t.Fatal(err, launches, logs.String())
+			}
+			warnings := strings.Count(logs.String(), "using CPU until restart")
+			if tc.warning == "" && warnings != 0 || tc.warning != "" && (warnings != 1 || !strings.Contains(logs.String(), tc.warning)) {
+				t.Fatal(logs.String())
+			}
+		})
 	}
 }
 

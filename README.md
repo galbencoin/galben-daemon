@@ -787,7 +787,8 @@ rules, different data directories and ports, and explicit bootstrap.
 A change in tip, expiry or a mempool revision after the configured refresh
 interval cancels the retained job; the coordinator discards late or
 duplicate responses. The healthy worker reports progress at least once
-per second; a blocked IPC operation times out after five seconds.
+per second; a blocked IPC operation, or a search without progress, times
+out after five seconds.
 `PendingActivation` means validated and eligible for relay, but not yet
 active. `Valid` is also relayed. A relay failure does not undo local
 acceptance. Mining waits while a block is pending. Readiness transitions
@@ -801,7 +802,11 @@ The coordinator checks the node state every 200 ms while it waits.
 An explicit unavailable backend/device error is fatal without retries. Other
 worker startup, protocol or proof failures allow at most three launches
 per daemon run, with one- and two-second retry delays. Exhaustion closes
-the node and returns exit code 1. On shutdown the daemon cancels active
+the node and returns exit code 1. In auto mode without a device, a startup
+timeout or unexpected exit selects CPU for the following launches, and so
+does a second launch lost while mining with a GPU. A WARN reports the
+change, which lasts until the daemon restarts. An explicit `gpu` backend or
+device is never replaced. On shutdown the daemon cancels active
 work, requests worker shutdown, and closes and reaps the process even
 after timeout. Fixed diagnostics use the `mining` log component. Arbitrary
 child stderr is discarded rather than mixed into daemon logs.
