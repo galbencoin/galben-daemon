@@ -777,6 +777,8 @@ can have this cause. For a longer experiment without deposits, raise
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
 on loss of synchronization, maintenance failure or pending block activation.
+A tip that a peer announces but the node cannot verify pauses mining for up
+to two minutes per hour, if another peer still announces a validated chain.
 For an isolated testnet only, add both `--p2p-local-only` and
 `--mining-allow-offline` to permit the first block without transport
 connections or accepted peers at height zero. Once the first block is
