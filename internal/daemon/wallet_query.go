@@ -10,24 +10,30 @@ import (
 	"galben.org/wallet"
 )
 
+// walletTipView identifies the chain state of a result.
 type walletTipView struct {
 	ChainID, Genesis, Tip string
 	Height                uint64
 }
 
+// walletTip converts a tip to text.
 func walletTip(t api.Tip) walletTipView {
 	return walletTipView{hex.EncodeToString(t.Network.ChainID[:]), hex.EncodeToString(t.Network.Genesis[:]), hex.EncodeToString(t.Hash[:]), t.Height}
 }
 
+// walletBalanceView contains the balances as decimal text.
 type walletBalanceView struct {
 	Total, Available, Locked, Immature          string
 	PendingIncoming, PendingOutgoing, Spendable string
 }
 
+// walletPaymentView is one recipient of a record.
 type walletPaymentView struct {
 	Address, Amount string
 }
 
+// walletRecordView is the public form of a record. It leaves out the signed
+// bytes.
 type walletRecordView struct {
 	ID, Group                               string
 	Status                                  wallet.TransactionStatus
@@ -40,6 +46,7 @@ type walletRecordView struct {
 	Local, Internal                         bool
 }
 
+// walletRecords converts the records of one page.
 func walletRecords(records []wallet.Record) []walletRecordView {
 	rows := make([]walletRecordView, 0, len(records))
 	for _, r := range records {
@@ -57,6 +64,7 @@ func walletRecords(records []wallet.Record) []walletRecordView {
 	return rows
 }
 
+// stableWalletTip returns an error if the active tip is no longer tip.
 func stableWalletTip(ctx context.Context, b api.Backend, tip api.Tip) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -71,6 +79,7 @@ func stableWalletTip(ctx context.Context, b api.Backend, tip api.Tip) error {
 	return nil
 }
 
+// syncWallet updates the wallet and returns the tip that it corresponds to.
 func syncWallet(ctx context.Context, w *wallet.Wallet, b api.Backend) (api.Tip, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Tip{}, err
@@ -85,12 +94,14 @@ func syncWallet(ctx context.Context, w *wallet.Wallet, b api.Backend) (api.Tip, 
 	return tip, stableWalletTip(ctx, b, tip)
 }
 
+// walletBalanceResult is the JSON result of a balance query.
 type walletBalanceResult struct {
 	walletTipView
 	Address string
 	Balance walletBalanceView
 }
 
+// walletHistoryResult is the JSON result of a history or pending query.
 type walletHistoryResult struct {
 	walletTipView
 	Scope         string
@@ -98,17 +109,21 @@ type walletHistoryResult struct {
 	Records       []walletRecordView
 }
 
+// walletAddressView is a public address without its private label.
 type walletAddressView struct {
 	Index    uint64
 	Address  string
 	Archived bool
 }
 
+// walletAddressesResult is one page of addresses.
 type walletAddressesResult struct {
 	Offset, Limit, Total int
 	Addresses            []walletAddressView
 }
 
+// walletAddresses returns a page of the stored addresses. It does not need
+// the chain.
 func walletAddresses(ctx context.Context, w *wallet.Wallet, offset, limit int) (walletAddressesResult, error) {
 	if err := ctx.Err(); err != nil {
 		return walletAddressesResult{}, err
@@ -159,12 +174,14 @@ func walletQueryResult(ctx context.Context, w *wallet.Wallet, b api.Backend, m m
 	default:
 		return nil, wallet.ErrInvalid
 	}
+	// Discard the result if the chain changed during the query.
 	if err := stableWalletTip(ctx, b, tip); err != nil {
 		return nil, err
 	}
 	return view, nil
 }
 
+// queryWallet prints the result of a one-shot query.
 func queryWallet(ctx context.Context, w *wallet.Wallet, b api.Backend, m modeOptions, out io.Writer) error {
 	view, err := walletQueryResult(ctx, w, b, m)
 	if err != nil {

@@ -16,14 +16,19 @@ func init() {
 	gologshim.SetDefaultHandler(golog.SlogHandler())
 }
 
+// dependencyMu prevents two daemon runs in one process from sharing the
+// global loggers.
 var dependencyMu sync.Mutex
 
+// dependencyCore receives the messages of the dependencies. It keeps their
+// level and discards their content.
 type dependencyCore struct {
 	mu     sync.Mutex
 	logger *slog.Logger
 	level  zapcore.Level
 }
 
+// These methods implement zapcore.Core.
 func (c *dependencyCore) Enabled(level zapcore.Level) bool  { return level >= c.level }
 func (c *dependencyCore) With([]zapcore.Field) zapcore.Core { return c }
 func (c *dependencyCore) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcore.CheckedEntry {
@@ -43,6 +48,7 @@ func (c *dependencyCore) Write(entry zapcore.Entry, _ []zapcore.Field) error {
 		level = slog.LevelWarn
 	}
 	message := "P2P dependency diagnostic"
+	// This message is common and harmless, so it keeps its fixed text.
 	if entry.Message == "failed to resolve local interface addresses" {
 		message = "Failed to resolve local interface addresses"
 	}

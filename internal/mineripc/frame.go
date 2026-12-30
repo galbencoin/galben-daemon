@@ -7,6 +7,7 @@ import (
 	"io"
 )
 
+// Sizes of the protocol in bytes. The header excludes the length field.
 const (
 	version       = 1
 	headerSize    = 10
@@ -15,8 +16,10 @@ const (
 	maxSize       = headerSize + challengeSize
 )
 
+// kind is the message type.
 type kind byte
 
+// Message types. MINER-PROTOCOL.md describes their direction and content.
 const (
 	hello kind = 1 + iota
 	capabilities
@@ -28,6 +31,7 @@ const (
 	shutdown
 )
 
+// Errors that end the session.
 var (
 	ErrFrame   = errors.New("invalid miner frame")
 	ErrVersion = errors.New("unsupported miner protocol version")
@@ -35,12 +39,14 @@ var (
 	ErrClosed  = errors.New("miner session closed")
 )
 
+// frame is one message in either direction.
 type frame struct {
 	kind kind
 	id   uint64
 	data []byte
 }
 
+// validHeader checks the job ID and the payload size required by each type.
 func validHeader(k kind, id uint64, size int) bool {
 	switch k {
 	case hello, shutdown:
@@ -61,6 +67,7 @@ func validHeader(k kind, id uint64, size int) bool {
 	return false
 }
 
+// validPayload checks the values that a payload can contain.
 func (f frame) validPayload() bool {
 	switch f.kind {
 	case capabilities:
@@ -71,6 +78,7 @@ func (f frame) validPayload() bool {
 	return true
 }
 
+// writeFrame sends a complete frame in a single write.
 func writeFrame(w io.Writer, f frame) error {
 	if !validHeader(f.kind, f.id, len(f.data)) || !f.validPayload() {
 		return ErrFrame
@@ -87,11 +95,14 @@ func writeFrame(w io.Writer, f frame) error {
 	return err
 }
 
+// readFrame reads one frame. It returns io.EOF only if the stream ends
+// between frames.
 func readFrame(r io.Reader) (frame, error) {
 	var header [4 + headerSize]byte
 	if _, err := io.ReadFull(r, header[:4]); err != nil {
 		return frame{}, err
 	}
+	// Check the length before allocating memory.
 	n := binary.BigEndian.Uint32(header[:4])
 	if n < headerSize || n > maxSize {
 		return frame{}, ErrFrame
@@ -116,6 +127,8 @@ func readFrame(r io.Reader) (frame, error) {
 	return f, nil
 }
 
+// readRest reads the rest of a frame, where an end of file is always an
+// error.
 func readRest(r io.Reader, dst []byte) error {
 	_, err := io.ReadFull(r, dst)
 	if err == io.EOF {

@@ -1,3 +1,5 @@
+// Protocol tests with the real Rust worker. Requires GALBEN_TEST_MINER_PATH.
+
 package mineripc
 
 import (

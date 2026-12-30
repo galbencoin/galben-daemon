@@ -1,5 +1,7 @@
 //go:build !testnet
 
+// Mainnet startup must fail while its genesis is not configured.
+
 package daemon
 
 import (

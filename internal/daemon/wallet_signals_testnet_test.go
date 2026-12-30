@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// Lock and unlock of a wallet through process signals.
+
 package daemon
 
 import (

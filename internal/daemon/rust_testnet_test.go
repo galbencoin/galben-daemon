@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// Mining with the real Rust worker. Requires GALBEN_TEST_MINER_PATH.
+
 package daemon
 
 import (

@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Opening and closing a wallet together with its node.
+
 package daemon
 
 import (

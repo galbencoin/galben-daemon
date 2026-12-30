@@ -1,3 +1,5 @@
+// Vectors of the miner protocol and rejection of invalid frames.
+
 package mineripc
 
 import (

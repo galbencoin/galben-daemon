@@ -1,3 +1,5 @@
+// Configuration of the queries and validation of the stake files.
+
 package daemon
 
 import (

@@ -1,3 +1,5 @@
+// Levels, formats and the filter for messages of the dependencies.
+
 package logging
 
 import (

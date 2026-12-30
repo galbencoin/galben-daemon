@@ -12,6 +12,8 @@ import (
 	"galben.org/wallet"
 )
 
+// readRPCConfiguration checks the paths and reads the credentials before the
+// node starts.
 func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 	m := a.modes
 	if err := rpc.ValidateSocket(m.rpcSocket); err != nil {
@@ -35,6 +37,7 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 	return rpc.DecodeCredentials(raw)
 }
 
+// startRPC starts the server with the operations of this daemon.
 func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Server, error) {
 	timeout := 3 * time.Second
 	if w != nil {
@@ -47,8 +50,10 @@ func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Se
 	})
 }
 
+// errRPCStopped is the cause of a shutdown after an RPC failure.
 var errRPCStopped = errors.New("local RPC stopped unexpectedly")
 
+// watchRPC cancels the daemon if the server stops by itself.
 func watchRPC(ctx context.Context, done <-chan struct{}, cancel context.CancelCauseFunc) {
 	select {
 	case <-done:
@@ -57,6 +62,8 @@ func watchRPC(ctx context.Context, done <-chan struct{}, cancel context.CancelCa
 	}
 }
 
+// rpcRequestHandler connects the RPC methods with the node and the wallet. It
+// is the adapter between both libraries.
 func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestHandler {
 	// Hold the same gate across sync, reading, converting and checking the
 	// tip. Waiting RPCs can cancel; Close joins the active request before

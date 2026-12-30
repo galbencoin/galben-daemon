@@ -1,3 +1,5 @@
+// Configuration of the offline wallet actions.
+
 package daemon
 
 import (

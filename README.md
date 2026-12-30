@@ -4,6 +4,87 @@ The foreground executable (`galbend`) for a Galben node. The module is
 `galben.org/daemon`. It uses the public `galben.org/node` API together with
 the `galben.org/wallet` and `galben.org/rpc` modules.
 
+## Architecture
+
+`galbend` connects independent modules. It contains no consensus rules.
+
+```text
+                 +------------------------ galbend -------------------------+
+galben-cli ----> | galben-rpc server -> rpcRequestHandler -+-> galben-node  | <--> other nodes
+  Unix socket    |                                         |      |         |      28444 TCP, UDP
+                 |                                         +-> galben-wallet|
+galben-miner <-> | mineripc session <- mining coordinator <------ |         |
+  stdin, stdout  +----------------------------------------------------------+
+```
+
+### Flow
+
+| Phase | Steps |
+| --- | --- |
+| Start | Parse flags -> check modes and paths -> open logs -> open node -> open wallet -> start RPC -> start mining |
+| Run | The node works in the background. Mining runs in the foreground, or the daemon waits for a signal. |
+| One-shot wallet action | Open node -> open wallet -> print the result or write the file -> close |
+| Stop | RPC -> wallet session and wallet -> node |
+
+A signal, an authorized `stop` request, an RPC failure or a node that stops by itself all start the same shutdown.
+
+### Ports and adapters
+
+| Port | Adapter | Files |
+| --- | --- | --- |
+| `rpc.RequestHandler` | Node diagnostics and wallet queries | `rpc.go`, `wallet_query.go` |
+| `walletapi.Backend` | Supplied by `Node.WalletBackend()` to the wallet | `wallet.go`, `wallet_provision.go` |
+| `miningSource`, `miningJob` | `nodeMiningSource`, over `node.Mining` | `mining.go` |
+| `miningWorker` | `mineripc.Session`, over the process of `galben-miner` | `internal/mineripc` |
+| `slog.Handler` | Component filter, rotating file and bridge for libp2p logs | `internal/logging` |
+| POSIX signals | Shutdown, and optional wallet lock and unlock | `cmd/galbend`, `wallet_session.go` |
+
+### Endpoints
+
+| Endpoint | Transport | Default | Option |
+| --- | --- | --- | --- |
+| P2P | TCP and UDP (QUIC v1) | 28444 | `--p2p-port`, `--p2p-listen-address` |
+| mDNS | UDP multicast 5353 | Disabled | `--p2p-mdns`, testnet only |
+| RPC | Unix socket, HTTP | Disabled | `--rpc`, `--rpc-socket` |
+| Miner | stdin and stdout of the child process | Disabled | `--mining`, `--miner-path` |
+
+Only the P2P port needs a firewall rule, and only to accept inbound peers.
+
+### Modules
+
+Each module is an independent repository with its own README. A module only imports others from its own row or from the rows above it.
+
+| Layer | Modules |
+| --- | --- |
+| Primitives | `crypto`, `monetary`, `identity`, `storage`, `storage-memory`, `poas-pow`, `poas-pos` |
+| Protocol | `protocol`, `poas-asr`, `transaction`, `block`, `chain`, `p2p` |
+| State and rules | `state`, `genesis`, `validation`, `config` |
+| Local services | `mempool`, `mining`, `storage-blockfile`, `storage-disk`, `p2p-compact`, `p2p-sync`, `p2p-peers` |
+| Coordination | `ledger`, `p2p-transport`, `p2p-gossip`, `p2p-discovery` |
+| Network | `p2p-service` |
+| Public API | `node`, `rpc` |
+| Applications | `wallet`, `cli`, `daemon`, `miner` (Rust, no Go dependencies) |
+
+### Quick start
+
+Two isolated testnet nodes on one machine, with mining on the first one. Run each daemon in its own terminal, from this directory:
+
+```sh
+go build -tags testnet -o galbend-testnet ./cmd/galbend
+(cd ../galben-miner && cargo build --offline --locked --release)
+
+./galbend-testnet --data-dir ./node-a --p2p-local-only --log-level info \
+  --mining --mining-allow-offline --miner-backend cpu --miner-threads 2 \
+  --miner-path ../galben-miner/target/release/galben-miner --mining-address PAYOUT_ADDRESS
+
+./galbend-testnet --data-dir ./node-b --p2p-port 28445 --p2p-local-only --log-level info \
+  --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/PEER_ID_A
+```
+
+Replace `PAYOUT_ADDRESS` with a Galben address and `PEER_ID_A` with the `peer_id` in the `Node started` message of the first node. [Create or restore a local wallet](#create-or-restore-a-local-wallet) explains how to obtain an address.
+
+With the default rules, mining stops producing blocks before height 11, because every later block requires a stake that the daemon does not supply. For a longer test, pass the same `--test-stake-activation-height` value to both nodes.
+
 ## Build
 
 Go 1.27.4 or later is required. Build the appropriate network at compile time:
@@ -89,7 +170,7 @@ service without `HOME`.
 | `peers.json` | Known peers |
 | `mining.seed` | Block signer, created only when mining is enabled |
 | `node.lock` | Directory lock |
-| `temporary/`, `pending/` | Created at startup, currently unused |
+| `temporary/`, `pending/` | Left by earlier versions, currently unused |
 
 ### Node options
 

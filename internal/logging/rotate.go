@@ -12,9 +12,11 @@ import (
 	"syscall"
 )
 
+// Errors with a text that is safe to show.
 var errUnsafeFile = errors.New("expected a private regular log file")
 var errRecordSize = errors.New("record exceeds the log size limit")
 
+// FileReason returns a fixed description of a file error, without any path.
 func FileReason(err error) string {
 	switch {
 	case errors.Is(err, syscall.ENOSPC):
@@ -40,6 +42,8 @@ type fileOutput struct {
 	log        *rotatingFile
 }
 
+// Write sends every record to stderr first. A failure of the file disables it
+// but does not affect stderr.
 func (w *fileOutput) Write(p []byte) (int, error) {
 	n, err := w.stderr.Write(p)
 	if w.log != nil {
@@ -53,6 +57,7 @@ func (w *fileOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// close closes the file once and reports any failure.
 func (w *fileOutput) close() {
 	if w.log != nil {
 		if err := w.log.close(); err != nil {
@@ -62,6 +67,7 @@ func (w *fileOutput) close() {
 	}
 }
 
+// rotatingFile is the active log file with its limits.
 type rotatingFile struct {
 	path        string
 	limit, size int64
@@ -69,6 +75,7 @@ type rotatingFile struct {
 	file        *os.File
 }
 
+// openRotating opens the log and removes the archives above the limit.
 func openRotating(path string, limit int64, count int) (*rotatingFile, error) {
 	r := &rotatingFile{path: path, limit: limit, count: count}
 	if err := r.open(); err != nil {
@@ -81,6 +88,7 @@ func openRotating(path string, limit int64, count int) (*rotatingFile, error) {
 	return r, nil
 }
 
+// open creates the file, or opens an existing private one to append to it.
 func (r *rotatingFile) open() error {
 	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0600)
 	if errors.Is(err, os.ErrExist) {
@@ -95,6 +103,7 @@ func (r *rotatingFile) open() error {
 		if err != nil {
 			return err
 		}
+		// Check that the file is still the one that was examined.
 		current, err := f.Stat()
 		if err != nil || !os.SameFile(info, current) || !privateFile(current) {
 			f.Close()
@@ -110,6 +119,7 @@ func (r *rotatingFile) open() error {
 	return nil
 }
 
+// close closes the active file. It can be called again.
 func (r *rotatingFile) close() error {
 	if r.file == nil {
 		return nil
@@ -151,6 +161,8 @@ func (r *rotatingFile) archives(rotate bool) error {
 		indices = append(indices, i)
 	}
 	slices.Sort(indices)
+	// Go from the oldest archive to the newest one, so that no rename
+	// overwrites another archive.
 	archive := func(i int) string { return r.path + ".galbend." + strconv.Itoa(i) }
 	for _, i := range slices.Backward(indices) {
 		if i >= r.count || rotate && i == r.count-1 {
@@ -172,11 +184,13 @@ func (r *rotatingFile) archives(rotate bool) error {
 	return os.Rename(r.path, archive(1))
 }
 
+// write appends one record and rotates first if it does not fit.
 func (r *rotatingFile) write(p []byte) error {
 	if int64(len(p)) > r.limit {
 		return errRecordSize
 	}
 	if int64(len(p)) > r.limit-r.size {
+		// Another process may have replaced the file.
 		opened, err := r.file.Stat()
 		if err != nil {
 			return err

@@ -8,8 +8,10 @@ import (
 	"sync"
 )
 
+// levelTrace is more detailed than debug.
 const levelTrace = slog.LevelDebug - 4
 
+// Level converts the name of a level.
 func Level(value string) (slog.Level, error) {
 	switch value {
 	case "trace":
@@ -27,6 +29,7 @@ func Level(value string) (slog.Level, error) {
 	}
 }
 
+// Validate checks the level and the format of the options.
 func Validate(level, format string) error {
 	if _, err := Level(level); err != nil {
 		return err
@@ -67,11 +70,13 @@ func Stream(w io.Writer, level, format string) (*slog.Logger, func()) {
 	}
 }
 
+// streamWriter is a writer that can be disconnected.
 type streamWriter struct {
 	mu sync.Mutex
 	w  io.Writer
 }
 
+// Write discards the data after the disconnection.
 func (w *streamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

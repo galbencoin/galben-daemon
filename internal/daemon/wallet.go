@@ -14,8 +14,10 @@ import (
 	"galben.org/wallet"
 )
 
+// maxWalletPassword is the maximum size of a password file in bytes.
 const maxWalletPassword = 4096
 
+// Errors about the files that protect a wallet.
 var (
 	errWalletPermissions = errors.New("wallet and password files must be private regular files")
 	errWalletPlatform    = errors.New("wallet file permissions are not supported on this platform")
@@ -39,10 +41,14 @@ func privateWalletFile(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
+// readWalletPassword reads the password file. It must not be the wallet
+// itself.
 func readWalletPassword(path string, walletInfo os.FileInfo) ([]byte, error) {
 	return readWalletInput(path, walletInfo, maxWalletPassword)
 }
 
+// readWalletInput reads a complete private file, up to limit bytes. The
+// caller must clear the result.
 func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, error) {
 	info, err := privateWalletFile(path)
 	if err != nil {
@@ -61,6 +67,7 @@ func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, err
 		opened.Mode().Perm()&0077 != 0 {
 		return nil, errWalletPermissions
 	}
+	// The extra byte detects a file that has grown.
 	password := make([]byte, limit+1)
 	n, err := io.ReadFull(f, password)
 	if err != io.ErrUnexpectedEOF || n == 0 || n > limit {
@@ -70,6 +77,7 @@ func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, err
 	return password[:n], nil
 }
 
+// openLocalWallet opens a wallet that uses the ledger of the running node.
 func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 	backend, err := n.WalletBackend()
 	if err != nil {
@@ -82,6 +90,7 @@ func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 	return openWallet(m, wallet.Config{Network: tip.Network, Backend: backend})
 }
 
+// openWallet checks the files and opens an existing wallet.
 func openWallet(m modeOptions, cfg wallet.Config) (*wallet.Wallet, error) {
 	lock := m.walletFile + ".lock"
 	if err := checkDistinctWalletFiles([]string{m.walletFile, lock, m.walletPasswordFile}); err != nil {
@@ -102,6 +111,7 @@ func openWallet(m modeOptions, cfg wallet.Config) (*wallet.Wallet, error) {
 	return wallet.Open(m.walletFile, password, cfg)
 }
 
+// walletMode returns the public name of a mode.
 func walletMode(mode wallet.Mode) string {
 	switch mode {
 	case wallet.WatchOnly:
@@ -195,6 +205,7 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 	return false
 }
 
+// walletCancellationMessage describes a cancelled one-shot action.
 func walletCancellationMessage(m modeOptions) string {
 	if m.walletAction == "inspect" {
 		return "Wallet inspection cancelled"

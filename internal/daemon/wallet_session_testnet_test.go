@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Watch-only wallet with a running node.
+
 package daemon
 
 import (

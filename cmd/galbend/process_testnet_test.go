@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// Two daemon processes that connect, restart and connect again.
+
 package main
 
 import (

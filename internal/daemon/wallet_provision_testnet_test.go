@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Creation and restoration of a wallet with a running node.
+
 package daemon
 
 import (

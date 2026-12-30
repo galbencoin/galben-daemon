@@ -1,3 +1,5 @@
+// Files required to create or restore a wallet.
+
 package daemon
 
 import (

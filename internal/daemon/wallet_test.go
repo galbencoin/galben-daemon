@@ -1,3 +1,5 @@
+// Password files, path conflicts and the public text of wallet errors.
+
 package daemon
 
 import (

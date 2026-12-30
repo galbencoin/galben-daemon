@@ -1,3 +1,5 @@
+// Session life cycle with a simulated worker process.
+
 package mineripc
 
 import (

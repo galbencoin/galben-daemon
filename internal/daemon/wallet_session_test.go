@@ -1,3 +1,5 @@
+// Unlock options, session timeout and watch-only address lists.
+
 package daemon
 
 import (

@@ -11,10 +11,13 @@ import (
 	"time"
 )
 
+// timeout limits the handshake, each request and the shutdown.
 const timeout = 5 * time.Second
 
+// WorkerError is an error code sent by the worker.
 type WorkerError byte
 
+// Error returns the fixed description of the code.
 func (e WorkerError) Error() string {
 	switch e {
 	case 1:
@@ -55,6 +58,7 @@ func StartMiner(ctx context.Context, path, backend string, threads uint64, devic
 	return s, nil
 }
 
+// Backend returns the name of the backend that the worker selected.
 func (s *Session) Backend() string {
 	if s.backend == 2 {
 		return "gpu"
@@ -62,8 +66,10 @@ func (s *Session) Backend() string {
 	return "cpu"
 }
 
+// start launches the process and completes the handshake.
 func start(ctx context.Context, path string, args []string, diagnostics *os.File, limit time.Duration) (*Session, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
+	// The worker does not inherit any environment variable.
 	cmd.Env = []string{}
 	isolateWorker(cmd)
 	if diagnostics != nil {
@@ -129,6 +135,7 @@ func (s *Session) bounded(op func() error) error {
 	return err
 }
 
+// receive reads one frame and converts a worker error into a Go error.
 func (s *Session) receive() (frame, error) {
 	f, err := readFrame(s.out)
 	if errors.Is(err, io.EOF) {
@@ -140,6 +147,8 @@ func (s *Session) receive() (frame, error) {
 	return f, err
 }
 
+// NewJob sends a challenge. Identifiers must increase, and the previous job
+// must have ended.
 func (s *Session) NewJob(id uint64, challenge [challengeSize]byte) error {
 	if id <= s.last || s.active != 0 {
 		return ErrOrder
@@ -153,6 +162,7 @@ func (s *Session) NewJob(id uint64, challenge [challengeSize]byte) error {
 	return err
 }
 
+// Cancel stops the active job. The worker does not confirm it.
 func (s *Session) Cancel(id uint64) error {
 	if id == 0 || id != s.active {
 		return ErrOrder
@@ -173,6 +183,7 @@ type Event struct {
 	Nonce  *[nonceSize]byte
 }
 
+// Next waits for the next event of the active job.
 func (s *Session) Next() (Event, error) {
 	if s.active == 0 {
 		return Event{}, ErrOrder
@@ -187,6 +198,7 @@ func (s *Session) Next() (Event, error) {
 			if (f.kind != stats && f.kind != solution) || f.id > s.active {
 				return ErrOrder
 			}
+			// This event belongs to a job that was cancelled earlier.
 			if f.id < s.active {
 				continue
 			}

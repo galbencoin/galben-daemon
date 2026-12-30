@@ -19,6 +19,8 @@ func runOfflineWallet(ctx context.Context, m modeOptions, network wallet.Network
 		log.Error(walletCancellationMessage(m))
 		return ExitOperational
 	}
+	// Without a backend, the wallet rejects any operation that needs the
+	// chain.
 	cfg := wallet.Config{Network: network}
 	var w *wallet.Wallet
 	var err error
@@ -69,6 +71,7 @@ func runOfflineWallet(ctx context.Context, m modeOptions, network wallet.Network
 	return ExitSuccess
 }
 
+// offlineHistory prints the stored records and marks them as not current.
 func offlineHistory(ctx context.Context, w *wallet.Wallet, m modeOptions, out io.Writer) error {
 	height, records := w.CachedHistory(m.walletHistoryOffset, m.walletHistoryLimit)
 	network := w.Info().Network
@@ -91,6 +94,7 @@ func offlineHistory(ctx context.Context, w *wallet.Wallet, m modeOptions, out io
 	return enc.Encode(view)
 }
 
+// offlineNewAddress unlocks the wallet only to derive the next address.
 func offlineNewAddress(ctx context.Context, w *wallet.Wallet, m modeOptions, out io.Writer) error {
 	if err := unlockLocalWallet(w, m); err != nil {
 		return err

@@ -11,12 +11,14 @@ import (
 	"galben.org/wallet"
 )
 
+// Limits of the input files.
 const (
 	maxWalletRecovery      = 4096
 	maxWatchAddressesBytes = 1 << 20
 	maxWatchAddresses      = 4096
 )
 
+// errWalletFileConflict reports two options that name the same file.
 var errWalletFileConflict = errors.New("wallet, lock and input/output files must be distinct")
 
 // Provisioning requires new destinations. The wallet package also commits
@@ -37,6 +39,7 @@ func newWalletDestination(path string) error {
 	return nil
 }
 
+// checkWalletProvisioning validates every path before creating anything.
 func checkWalletProvisioning(m modeOptions) error {
 	if runtime.GOOS == "windows" {
 		return errWalletPlatform
@@ -71,6 +74,8 @@ func checkWalletProvisioning(m modeOptions) error {
 	return err
 }
 
+// checkDistinctWalletFiles compares the paths by name and by file identity,
+// so links are also detected.
 func checkDistinctWalletFiles(paths []string) error {
 	names := make(map[string]bool)
 	var files []os.FileInfo
@@ -113,6 +118,9 @@ func saveWalletRecovery(path, phrase string) (bool, error) {
 	return savePrivateWalletOutput(path, ".galbend-recovery-*", func(f *os.File) error { _, err := f.WriteString(phrase); return err })
 }
 
+// savePrivateWalletOutput writes a new private file without replacing an
+// existing one. It returns true once the file is visible, even if a later
+// step fails.
 func savePrivateWalletOutput(path, pattern string, write func(*os.File) error) (bool, error) {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, pattern)
@@ -130,6 +138,8 @@ func savePrivateWalletOutput(path, pattern string, write func(*os.File) error) (
 	if closeErr != nil {
 		return false, closeErr
 	}
+	// The link publishes the complete file and fails if the destination
+	// exists.
 	if err := os.Link(f.Name(), path); err != nil {
 		return false, err
 	}
@@ -141,6 +151,7 @@ func savePrivateWalletOutput(path, pattern string, write func(*os.File) error) (
 	return true, parent.Sync()
 }
 
+// provisionLocalWallet creates a wallet for the network of the running node.
 func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, error) {
 	backend, err := n.WalletBackend()
 	if err != nil {
@@ -153,6 +164,8 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 	return provisionWallet(m, wallet.Config{Network: tip.Network, Backend: backend}, tip.Height)
 }
 
+// provisionWallet runs the selected creation action. The boolean reports
+// whether the recovery file was written.
 func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.Wallet, bool, error) {
 	if err := checkWalletProvisioning(m); err != nil {
 		return nil, false, err
@@ -176,6 +189,7 @@ func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.W
 		if err != nil {
 			return nil, false, err
 		}
+		// Save the phrase before the wallet, so that funds are never at risk.
 		saved, err := saveWalletRecovery(m.walletRecoveryFile, phrase)
 		if err != nil {
 			return nil, saved, err
@@ -194,6 +208,7 @@ func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.W
 	return w, false, err
 }
 
+// readWatchAddresses reads a list of unique canonical addresses.
 func readWatchAddresses(path string) ([]string, error) {
 	raw, err := readWalletInput(path, nil, maxWatchAddressesBytes)
 	if err != nil {

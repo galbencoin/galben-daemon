@@ -6,6 +6,7 @@ import (
 	"strconv"
 )
 
+// services selects the parts of the daemon that run.
 type services struct {
 	Node   bool
 	Wallet bool
@@ -13,6 +14,8 @@ type services struct {
 	RPC    bool
 }
 
+// modeOptions contains the options that do not belong to the node itself:
+// services, wallet, RPC and mining.
 type modeOptions struct {
 	services
 	offline                bool
@@ -41,6 +44,7 @@ type modeOptions struct {
 	bootstrapOnly          bool
 }
 
+// register defines the flags of these options with their defaults.
 func (m *modeOptions) register(f *flag.FlagSet) {
 	f.BoolVar(&m.Node, "node", true, "Run the full node (ledger and P2P)")
 	f.BoolVar(&m.Wallet, "wallet", false, "Enable the local wallet")
@@ -75,9 +79,13 @@ func (m *modeOptions) register(f *flag.FlagSet) {
 // Only fixed diagnostics may reach the log. Arguments can contain credentials.
 type modeError string
 
+// Error returns the fixed text of the diagnostic.
 func (e modeError) Error() string { return string(e) }
 
+// validate checks that the options form a supported combination. It only
+// reads the arguments, without opening files.
 func (m modeOptions) validate(f *flag.FlagSet) error {
+	// Record which groups of options the user has written explicitly.
 	var addressQuery, historyQuery, stakeOption, rpcOption bool
 	var walletOption, walletFileOption, recoveryOption, addressesOption, controlOption, miningOption, nodeOption, deviceOption bool
 	f.Visit(func(option *flag.Flag) {
@@ -111,12 +119,15 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 			nodeOption = true
 		}
 	})
+	// ParseUint accepts a sign or an underscore in some cases, so check that
+	// every character is a digit.
 	_, deviceErr := strconv.ParseUint(m.minerDevice, 10, 32)
 	for _, c := range m.minerDevice {
 		if c < '0' || c > '9' {
 			deviceErr = modeError("Invalid GPU device index")
 		}
 	}
+	// The order matters: the first case that applies gives the message.
 	switch {
 	case m.bootstrapOnly:
 		return modeError("Dedicated discovery belongs to the separate bootstrap project")
@@ -196,14 +207,17 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 	return nil
 }
 
+// provisionsWallet reports whether the action creates a wallet file.
 func (m modeOptions) provisionsWallet() bool {
 	return m.walletAction == "create" || m.walletAction == "restore" || m.walletAction == "create-watch-only"
 }
 
+// requiresWalletIndexes reports whether the action reads the chain history.
 func (m modeOptions) requiresWalletIndexes() bool {
 	return m.walletAction == "balance" || m.walletAction == "history" || m.walletAction == "pending" || m.walletAction == "stake-authorize"
 }
 
+// offlineWalletAction reports whether the action works without a node.
 func (m modeOptions) offlineWalletAction() bool {
 	return m.provisionsWallet() || m.walletAction == "inspect" || m.walletAction == "history" || m.walletAction == "new-address"
 }

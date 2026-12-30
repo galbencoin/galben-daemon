@@ -15,12 +15,15 @@ import (
 	"galben.org/wallet"
 )
 
+// maxWalletStakeFile is the maximum size of the JSON files.
 const maxWalletStakeFile = 128 << 10
 
+// stakeRequestFile is the JSON form of a stake request.
 type stakeRequestFile struct {
 	ChainID, Genesis, Parent, Producer, Source, Amount, Fee string
 }
 
+// stakePolicyFile is the JSON form of a staking policy.
 type stakePolicyFile struct {
 	SourceAddress                                     string
 	AllowedProducers                                  []string
@@ -28,6 +31,7 @@ type stakePolicyFile struct {
 	ExpiresAt                                         time.Time
 }
 
+// checkWalletStakeFiles checks every path before the node starts.
 func checkWalletStakeFiles(m modeOptions) error {
 	paths := []string{m.walletFile, m.walletFile + ".lock", m.walletPasswordFile, m.walletStakeRequestFile, m.walletStakeOutputFile}
 	if m.walletStakePolicyFile != "" {
@@ -49,6 +53,7 @@ func checkWalletStakeFiles(m modeOptions) error {
 	return newWalletDestination(m.walletStakeOutputFile)
 }
 
+// readStakeJSON reads a strict JSON object into result.
 func readStakeJSON(path string, result any) error {
 	raw, err := readWalletInput(path, nil, maxWalletStakeFile)
 	if err != nil {
@@ -78,6 +83,7 @@ func readStakeJSON(path string, result any) error {
 	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
 		return wallet.ErrInvalid
 	}
+	// The fields are unique, so decode the same bytes into the final type.
 	dec = json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(result); err != nil {
@@ -89,6 +95,7 @@ func readStakeJSON(path string, result any) error {
 	return nil
 }
 
+// decodeStakeHex decodes a value of the exact length of dst.
 func decodeStakeHex(value string, dst []byte) bool {
 	if len(value) != 2*len(dst) {
 		return false
@@ -97,6 +104,7 @@ func decodeStakeHex(value string, dst []byte) bool {
 	return err == nil && n == len(dst)
 }
 
+// readStakeRequest reads and validates a stake request.
 func readStakeRequest(path string) (wallet.StakeRequest, error) {
 	var f stakeRequestFile
 	var r wallet.StakeRequest
@@ -127,6 +135,7 @@ func readStakeRequest(path string) (wallet.StakeRequest, error) {
 	return r, nil
 }
 
+// readStakePolicy reads and validates a staking policy.
 func readStakePolicy(path string) (wallet.StakePolicy, error) {
 	var f stakePolicyFile
 	var p wallet.StakePolicy
@@ -186,6 +195,7 @@ func authorizeWalletStake(ctx context.Context, w *wallet.Wallet, b api.Backend, 
 		return false, wallet.ErrPolicy
 	}
 	var raw []byte
+	// Without a policy, open a full session only for this signature.
 	if m.walletStakePolicyFile == "" {
 		if err := unlockLocalWallet(w, m); err != nil {
 			return false, err
@@ -195,6 +205,7 @@ func authorizeWalletStake(ctx context.Context, w *wallet.Wallet, b api.Backend, 
 		}
 		raw, err = w.AuthorizeStake(req)
 	} else {
+		// With a policy, the session can only sign what the policy allows.
 		policy, err := readStakePolicy(m.walletStakePolicyFile)
 		if err != nil {
 			return false, err

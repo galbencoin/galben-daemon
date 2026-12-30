@@ -1,3 +1,5 @@
+// Command-line parsing, usage errors and informational actions.
+
 package daemon
 
 import (

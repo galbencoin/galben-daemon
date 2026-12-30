@@ -8,6 +8,7 @@ import (
 	"galben.org/node"
 )
 
+// registerConsensus adds the experimental flags and their compiled defaults.
 func registerConsensus(f *flag.FlagSet, a *arguments) error {
 	p, err := node.DefaultTestnetConsensus()
 	if err != nil {

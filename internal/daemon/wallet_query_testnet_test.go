@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Balance, history, pending and stake actions on a real chain.
+
 package daemon
 
 import (

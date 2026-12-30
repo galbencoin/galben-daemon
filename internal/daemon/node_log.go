@@ -32,6 +32,8 @@ func nodeLogConflict(dataDir, logFile string) bool {
 		if err != nil {
 			return true
 		}
+		// Compare every parent directory by identity, so links cannot hide a
+		// match.
 		for current := dir; ; current = filepath.Dir(current) {
 			parent, err := os.Stat(current)
 			if err != nil || os.SameFile(info, parent) {

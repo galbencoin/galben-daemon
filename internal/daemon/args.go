@@ -10,6 +10,7 @@ import (
 	"galben.org/rpc"
 )
 
+// arguments is the result of parsing the command line.
 type arguments struct {
 	modes                      modeOptions
 	rpcCredentials             rpc.Credentials
@@ -23,9 +24,13 @@ type arguments struct {
 	help, version, printConfig bool
 }
 
+// parse reads and validates the command line. It returns the flag set too,
+// which prints the help text.
 func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *flag.FlagSet, error) {
 	a := arguments{config: defaults, logLevel: "warn", logFormat: "text", logs: logging.Options{LogMaxSizeMiB: 100, LogMaxFiles: 5}}
 	f := flag.NewFlagSet("galbend", flag.ContinueOnError)
+	// The flag package would print the arguments in its errors, so silence it
+	// while parsing.
 	f.SetOutput(io.Discard)
 	defer f.SetOutput(stderr)
 	f.Usage = func() {
@@ -45,6 +50,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	f.Int64Var(&a.logs.LogMaxSizeMiB, "log-max-size-mib", a.logs.LogMaxSizeMiB, "Maximum log file size in MiB")
 	f.IntVar(&a.logs.LogMaxFiles, "log-max-files", a.logs.LogMaxFiles, "Maximum log files including the active file")
 
+	// Only testnet builds add options here.
 	if err := registerConsensus(f, &a); err != nil {
 		return a, f, err
 	}
@@ -114,6 +120,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	if a.modes.miningAllowOffline && (node.CompiledNetwork() != "testnet" || !a.config.P2P.LocalOnly) {
 		return a, f, modeError("Offline genesis mining requires isolated testnet")
 	}
+	// Node settings are only validated if a node will run.
 	if a.modes.Node {
 		checked := a.config
 		if checked.DataDir == "" {

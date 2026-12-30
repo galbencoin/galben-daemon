@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// Options contains the filter and the rotation settings.
 type Options struct {
 	LogComponents string
 	LogFile       string
@@ -16,6 +17,7 @@ type Options struct {
 	LogMaxFiles   int
 }
 
+// Validate checks the limits and the component names.
 func (o Options) Validate() error {
 	if o.LogMaxSizeMiB < 1 || o.LogMaxSizeMiB > math.MaxInt64>>20 {
 		return errors.New("log-max-size-mib must be positive and fit in bytes")
@@ -35,12 +37,15 @@ func (o Options) Validate() error {
 	return nil
 }
 
+// componentHandler shows only the selected components. Daemon errors always
+// pass.
 type componentHandler struct {
 	slog.Handler
 	selected  map[string]bool
 	component string
 }
 
+// WithAttrs remembers the component that the logger declares.
 func (h componentHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	for _, a := range attrs {
 		if a.Key == "component" {
@@ -51,11 +56,13 @@ func (h componentHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return h
 }
 
+// WithGroup keeps the filter in the new handler.
 func (h componentHandler) WithGroup(name string) slog.Handler {
 	h.Handler = h.Handler.WithGroup(name)
 	return h
 }
 
+// Handle writes the record if its component is selected.
 func (h componentHandler) Handle(ctx context.Context, r slog.Record) error {
 	name := h.component
 	if name == "" {
@@ -73,6 +80,8 @@ func (h componentHandler) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
+// Open creates the logger of the daemon. The returned function closes the
+// output and must be called at the end.
 func Open(stderr io.Writer, level, format string, o Options) (*slog.Logger, func(), error) {
 	if err := o.Validate(); err != nil {
 		return nil, nil, err

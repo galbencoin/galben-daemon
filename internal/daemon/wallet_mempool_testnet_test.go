@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Wallet queries while the mempool holds payments without funds.
+
 package daemon
 
 import (

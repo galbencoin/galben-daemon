@@ -1,5 +1,7 @@
 //go:build unix
 
+// Unsafe log files and full disks on Unix.
+
 package logging
 
 import (

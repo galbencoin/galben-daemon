@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Complete cycle of a wallet without a node.
+
 package daemon
 
 import (

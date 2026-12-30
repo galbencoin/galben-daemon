@@ -1,3 +1,5 @@
+// Component filter, log rotation and its failures.
+
 package logging
 
 import (

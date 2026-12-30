@@ -12,8 +12,10 @@ import (
 	"galben.org/wallet"
 )
 
+// maxWalletUnlockSeconds is the longest unlock that the daemon accepts.
 const maxWalletUnlockSeconds = 3600
 
+// walletUnlockDuration returns the configured duration or the default one.
 func walletUnlockDuration(m modeOptions) time.Duration {
 	if m.walletUnlockSeconds == 0 {
 		return wallet.DefaultUnlockTimeout
@@ -40,6 +42,9 @@ func unlockLocalWallet(w *wallet.Wallet, m modeOptions) error {
 	return w.Unlock(password, walletUnlockDuration(m))
 }
 
+// startWalletSession unlocks the wallet if requested and handles the control
+// signals. The returned function ends the session. It is nil if there is
+// nothing to control.
 func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (func(), error) {
 	log := logger.With("component", "wallet")
 	diagnostic := logger.With("component", "daemon")
@@ -49,6 +54,7 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 		}
 		log.Info("Wallet unlocked", "seconds", m.walletUnlockSeconds)
 	}
+	// The wallet stays locked, so no goroutine is needed.
 	if !m.walletControlSignals && m.walletUnlockSeconds == 0 {
 		return nil, nil
 	}
@@ -63,6 +69,7 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 	go func() {
 		defer close(done)
 		defer w.Lock()
+		// The wallet locks itself. Poll its mode only to log the event.
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		previous := w.Mode()

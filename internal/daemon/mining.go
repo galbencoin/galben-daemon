@@ -11,25 +11,32 @@ import (
 	"galben.org/node"
 )
 
+// Polling interval, launches of the worker and time between repeated
+// warnings.
 const (
 	miningPoll            = 200 * time.Millisecond
 	miningAttempts        = 3
 	miningWarningInterval = 30 * time.Second
 )
 
+// miningJob is the part of a node job that the coordinator uses.
 type miningJob interface {
 	Challenge() [2925]byte
 	Refresh() bool
 	Complete([16]byte) node.MiningResult
 }
 
+// miningSource supplies jobs and reports whether mining is possible. The node
+// is the real adapter, and tests use a simulated one.
 type miningSource interface {
 	Ready() bool
 	Build() (miningJob, error)
 }
 
+// nodeMiningSource adapts node.Mining to the miningSource port.
 type nodeMiningSource struct{ *node.Mining }
 
+// Build converts the concrete job to the interface.
 func (n nodeMiningSource) Build() (miningJob, error) {
 	j, err := n.Mining.Build()
 	if err != nil {
@@ -38,6 +45,7 @@ func (n nodeMiningSource) Build() (miningJob, error) {
 	return j, nil
 }
 
+// miningWorker is the port to the process that searches for nonces.
 type miningWorker interface {
 	NewJob(uint64, [2925]byte) error
 	Cancel(uint64) error
@@ -46,6 +54,7 @@ type miningWorker interface {
 	Close()
 }
 
+// workerFactory launches a new worker for each attempt.
 type workerFactory func(context.Context) (miningWorker, error)
 
 // minerStart launches one worker and returns the backend that it selected.
@@ -102,6 +111,8 @@ func selectMiner(start minerStart, backend, device string, log *slog.Logger) wor
 	}
 }
 
+// coordinateMining keeps a worker running and starts it again after a
+// failure, up to the limit of attempts.
 func coordinateMining(ctx context.Context, source miningSource, start workerFactory, log *slog.Logger, retry, poll time.Duration) error {
 	workerLog := log.With("component", "mining")
 	for attempt := 1; attempt <= miningAttempts && ctx.Err() == nil; attempt++ {
@@ -119,6 +130,8 @@ func coordinateMining(ctx context.Context, source miningSource, start workerFact
 			}
 			return nil
 		}
+		// The user asked for a backend that does not exist here. Retrying is
+		// useless.
 		if errors.Is(err, mineripc.WorkerError(2)) {
 			workerLog.Error("Requested miner backend or device unavailable")
 			return err
@@ -134,6 +147,7 @@ func coordinateMining(ctx context.Context, source miningSource, start workerFact
 	return nil
 }
 
+// miningWait waits for the delay. It returns false if the context ends first.
 func miningWait(ctx context.Context, delay time.Duration) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -145,6 +159,9 @@ func miningWait(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+// mineSession runs one worker until the context ends or the worker fails. The
+// worker only receives challenges, and the node builds and submits every
+// block.
 func mineSession(ctx context.Context, source miningSource, worker miningWorker, log *slog.Logger, poll time.Duration) error {
 	var id uint64
 	var job miningJob
@@ -153,6 +170,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 	var waitCause, failedCause string
 	var failures uint64
 	var lastWarning time.Time
+	// Log each reason for waiting only once.
 	waiting := func(cause string) {
 		if cause != waitCause {
 			log.Debug("Mining waiting", "cause", cause)
@@ -168,6 +186,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			}
 			return worker.Shutdown()
 		}
+		// The tip or the mempool changed, so replace the job.
 		if job != nil && (!source.Ready() || job.Refresh()) {
 			if err := worker.Cancel(id); err != nil {
 				return err
@@ -197,6 +216,8 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 				if normal {
 					waiting(cause)
 				} else {
+					// Repeated failures are counted and reported once per
+					// interval.
 					waitCause = ""
 					now := time.Now()
 					if cause != failedCause {
@@ -216,6 +237,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 				}
 				continue
 			}
+			// Conditions may have changed while the job was being built.
 			if ctx.Err() != nil || !source.Ready() || next.Refresh() {
 				miningWait(ctx, poll)
 				continue

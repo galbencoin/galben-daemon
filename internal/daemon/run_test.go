@@ -1,3 +1,5 @@
+// Exit codes for cancellation, write failures and conflicting log paths.
+
 package daemon
 
 import (

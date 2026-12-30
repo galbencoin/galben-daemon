@@ -1,3 +1,5 @@
+// The worker must run in its own process group.
+
 package mineripc
 
 import (

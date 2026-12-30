@@ -20,12 +20,15 @@ import (
 	"galben.org/wallet"
 )
 
+// Exit codes documented in the README.
 const (
 	ExitSuccess     = 0
 	ExitOperational = 1
 	ExitUsage       = 2
 )
 
+// effectiveConfig is the JSON output of --print-config. Private paths appear
+// only as a boolean.
 type effectiveConfig struct {
 	Services                  services
 	Network                   string
@@ -60,6 +63,7 @@ type effectiveConfig struct {
 	logging.Options
 }
 
+// buildVersion returns the version recorded by the Go toolchain.
 func buildVersion() string {
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
@@ -77,6 +81,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	a, flags, err := parse(args, defaults, stderr)
 	if err != nil {
+		// Only known messages reach the log. Any other error could contain an
+		// argument with private data.
 		message := "Invalid arguments or configuration; see --help"
 		if logErr := logging.Validate(a.logLevel, a.logFormat); logErr != nil {
 			message = logErr.Error()
@@ -111,6 +117,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	diagnostic := logging.New(stderr, "error", a.logFormat).With("component", "daemon")
+	// Informational actions end here without opening files.
 	switch {
 	case a.help:
 		out := bufio.NewWriter(stdout)
@@ -143,6 +150,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return ExitSuccess
 	}
+	// Check the paths before the logger creates or rotates any file.
 	if a.config.DataDir != "" && nodeLogConflict(a.config.DataDir, a.logs.LogFile) {
 		diagnostic.Error("Log files must be outside node network directories")
 		return ExitUsage
@@ -151,6 +159,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		diagnostic.Error("Wallet files must not be log files or log archives")
 		return ExitUsage
 	}
+	// Check the files of one-shot actions before starting the node, which is
+	// slow.
 	if a.modes.Wallet && a.modes.provisionsWallet() {
 		if err := checkWalletProvisioning(a.modes); err != nil {
 			diagnostic.Error("Invalid wallet provisioning files", "reason", walletReason(err))
@@ -184,6 +194,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitOperational
 	}
 	defer closeLogs()
+	// Offline actions never open a node.
 	if a.modes.offline {
 		return runOfflineWallet(ctx, a.modes, offlineNetwork, logger, stdout)
 	}
@@ -195,11 +206,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return ExitUsage
 }
 
+// errNodeStopped is the cause of a shutdown that the node started by itself.
 var errNodeStopped = errors.New("node stopped unexpectedly")
 
 // nodeStopped is a variable so that tests can simulate a storage failure.
 var nodeStopped = (*node.Node).Stopped
 
+// watchNode cancels the daemon if the node stops working.
 func watchNode(ctx context.Context, stopped <-chan struct{}, cancel context.CancelCauseFunc) {
 	select {
 	case <-stopped:
@@ -208,6 +221,8 @@ func watchNode(ctx context.Context, stopped <-chan struct{}, cancel context.Canc
 	}
 }
 
+// runNode owns the node, the wallet, the RPC server and the miner. It closes
+// them in reverse order of dependency.
 func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
 	ctx, stop := context.WithCancelCause(ctx)
@@ -260,6 +275,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		log.Error(walletCancellationMessage(a.modes))
 		code = ExitOperational
 	}
+	// Open or create the wallet, and run its one-shot action if there is one.
 	if a.modes.Wallet && !walletCancelled {
 		if !a.modes.provisionsWallet() {
 			localWallet, err = openLocalWallet(n, a.modes)
@@ -324,6 +340,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			}
 		}
 	}
+	// RPC and mining only start if everything before them worked.
 	var rpcServer *rpc.Server
 	if code == ExitSuccess && a.modes.RPC && ctx.Err() == nil {
 		rpcServer, err = startRPC(a, n, localWallet, func() { stop(nil) })
@@ -336,6 +353,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		}
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
+		// Mining runs in the foreground until the daemon stops.
 		miner, err := n.OpenMining(a.modes.miningAddress, a.modes.miningAllowOffline)
 		if err != nil {
 			log.Error("Open block signer failed")
@@ -348,6 +366,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			code = ExitOperational
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
+		// Without mining, wait for the shutdown.
 		<-ctx.Done()
 	}
 	if errors.Is(context.Cause(ctx), errNodeStopped) {
@@ -355,6 +374,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		log.Error("Node stopped after a storage failure")
 		code = ExitOperational
 	}
+	// Close RPC first, so that no request uses the wallet or the node.
 	if rpcServer != nil {
 		if errors.Is(context.Cause(ctx), errRPCStopped) {
 			log.Error("Local RPC stopped unexpectedly")
@@ -367,6 +387,8 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			log.Info("Local RPC closed")
 		}
 	}
+	// Then lock and close the wallet, which depends on the ledger of the
+	// node.
 	if stopWalletSession != nil {
 		stopWalletSession()
 	}
@@ -411,6 +433,7 @@ func onlyCancellation(err, cause error) bool {
 }
 
 // Do not emit arbitrary errors: they may include supplied paths or secrets.
+// startupReason returns a fixed description that is safe to log.
 func startupReason(err error) string {
 	switch {
 	case errors.Is(err, syscall.EADDRINUSE):

@@ -1,3 +1,5 @@
+// Mining coordinator with simulated jobs and workers.
+
 package daemon
 
 import (

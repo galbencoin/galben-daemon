@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// The daemon must exit when the node stops by itself.
+
 package daemon
 
 import (

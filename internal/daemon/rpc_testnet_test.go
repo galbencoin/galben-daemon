@@ -1,5 +1,7 @@
 //go:build testnet
 
+// RPC methods served by a running node, and its shutdown order.
+
 package daemon
 
 import (

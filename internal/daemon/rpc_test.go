@@ -1,3 +1,5 @@
+// Checks of the RPC paths and credentials before the node starts.
+
 package daemon
 
 import (

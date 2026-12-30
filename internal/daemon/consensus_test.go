@@ -1,3 +1,5 @@
+// Experimental difficulty flags in both build profiles.
+
 package daemon
 
 import (

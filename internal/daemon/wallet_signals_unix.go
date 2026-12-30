@@ -8,14 +8,18 @@ import (
 	"syscall"
 )
 
+// walletSignalsSupported enables the control option on this platform.
 const walletSignalsSupported = true
 
+// subscribeWalletSignals returns the control signals and a function to stop
+// receiving them.
 func subscribeWalletSignals() (<-chan os.Signal, func()) {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGUSR1, syscall.SIGUSR2)
 	return ch, func() { signal.Stop(ch) }
 }
 
+// walletSignalAction translates a signal into an action.
 func walletSignalAction(sig os.Signal) string {
 	switch sig {
 	case syscall.SIGUSR1:

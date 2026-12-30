@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Startup and shutdown of a node in the foreground.
+
 package daemon
 
 import (

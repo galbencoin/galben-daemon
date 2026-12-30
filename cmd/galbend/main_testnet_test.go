@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// Signals delivered to a real daemon process.
+
 package main
 
 import (

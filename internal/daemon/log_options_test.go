@@ -1,3 +1,5 @@
+// Validation of the logging flags.
+
 package daemon
 
 import (

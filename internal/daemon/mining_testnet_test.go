@@ -1,5 +1,7 @@
 //go:build testnet && unix
 
+// Mining with real nodes and a worker process written for the tests.
+
 package daemon
 
 import (
