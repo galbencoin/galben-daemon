@@ -195,13 +195,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return ExitUsage
 }
 
+var errNodeStopped = errors.New("node stopped unexpectedly")
+
+// nodeStopped is a variable so that tests can simulate a storage failure.
+var nodeStopped = (*node.Node).Stopped
+
+func watchNode(ctx context.Context, stopped <-chan struct{}, cancel context.CancelCauseFunc) {
+	select {
+	case <-stopped:
+		cancel(errNodeStopped)
+	case <-ctx.Done():
+	}
+}
+
 func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
-	var stopRPC context.CancelCauseFunc
-	if a.modes.RPC {
-		ctx, stopRPC = context.WithCancelCause(ctx)
-		defer stopRPC(nil)
-	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
 	if a.consensus != nil {
 		log.Info("Testnet consensus", "base_difficulty", a.consensus.BaseDifficulty, "difficulty_growth_interval", a.consensus.DifficultyGrowthInterval)
@@ -235,6 +245,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		log.Error("Open node failed", "reason", startupReason(err))
 		return ExitOperational
 	}
+	go watchNode(ctx, nodeStopped(n), stop)
 	d := n.Diagnostics()
 	startup := log
 	if a.config.P2P.LocalOnly {
@@ -315,13 +326,13 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	}
 	var rpcServer *rpc.Server
 	if code == ExitSuccess && a.modes.RPC && ctx.Err() == nil {
-		rpcServer, err = startRPC(a, n, localWallet, func() { stopRPC(nil) })
+		rpcServer, err = startRPC(a, n, localWallet, func() { stop(nil) })
 		if err != nil {
 			log.Error("Start RPC failed")
 			code = ExitOperational
 		} else {
 			log.Info("Local RPC started")
-			go watchRPC(ctx, rpcServer.Done(), stopRPC)
+			go watchRPC(ctx, rpcServer.Done(), stop)
 		}
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
@@ -338,6 +349,11 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
 		<-ctx.Done()
+	}
+	if errors.Is(context.Cause(ctx), errNodeStopped) {
+		// A supervisor must see the failure and open the storage again.
+		log.Error("Node stopped after a storage failure")
+		code = ExitOperational
 	}
 	if rpcServer != nil {
 		if errors.Is(context.Cause(ctx), errRPCStopped) {

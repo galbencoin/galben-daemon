@@ -19,14 +19,7 @@ import (
 )
 
 func TestSignals(t *testing.T) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	port := localPort(t)
 	dir := t.TempDir()
 	var key []byte
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {

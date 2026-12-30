@@ -626,6 +626,9 @@ the process waits for the node to close. Exit codes:
 - 0: successful informational command or clean shutdown.
 - 1: operational error, such as an occupied port, incomplete mainnet, a failed
   wallet action or a one-shot wallet action cancelled before it finished.
+  Also a storage write with an uncertain result while the node was running:
+  the node stops and the daemon closes, in every mode. Correct the disk
+  problem and start it again to recover the last durable state.
 - 2: invalid arguments or configuration.
 
 ### Network addresses and bootstrap
@@ -778,7 +781,8 @@ reports `invalid_stake`. For a longer experiment without deposits, raise
 `--test-stake-activation-height` on every peer.
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
-on loss of synchronization, maintenance failure or pending block activation.
+on loss of synchronization, maintenance failure or while a block that can
+replace the active tip waits for activation.
 A tip that a peer announces but the node cannot verify pauses mining for up
 to two minutes per hour, if another peer still announces a validated chain.
 For an isolated testnet only, add both `--p2p-local-only` and
@@ -797,7 +801,7 @@ per second; a blocked IPC operation, or a search without progress, times
 out after five seconds.
 `PendingActivation` means validated and eligible for relay, but not yet
 active. `Valid` is also relayed. A relay failure does not undo local
-acceptance. Mining waits while a block is pending. Readiness transitions
+acceptance. Mining waits until that block is active. Readiness transitions
 are logged at DEBUG with a stable reason. Candidate construction failures
 emit a WARN immediately and on reason changes, then a counted summary
 every 30 seconds for repeated failures. Delivering a valid job emits one

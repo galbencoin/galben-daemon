@@ -58,14 +58,8 @@ func TestForegroundShutdown(t *testing.T) {
 func testForegroundShutdown(t *testing.T, level, dir string) node.Config {
 	t.Setenv("GALBEN_PASSWORD", "private-password-marker")
 	t.Setenv("GALBEN_SEED", "private-seed-marker")
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	_, c := walletNodeArgs(t, dir)
+	port := c.P2P.Port
 	args := []string{"--data-dir", dir, "--p2p-local-only", "--p2p-listen-address=127.0.0.1", "--min-free-disk-gib=0", "--db-cache-mib=4", fmt.Sprintf("--p2p-port=%d", port)}
 	if level != "" {
 		args = append(args, "--node=true", "--wallet=false", "--mining=false", "--rpc=false")
