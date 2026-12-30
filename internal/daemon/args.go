@@ -115,7 +115,15 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 		return a, f, modeError("Offline genesis mining requires isolated testnet")
 	}
 	if a.modes.Node {
-		if err := a.config.Validate(); err != nil {
+		checked := a.config
+		if checked.DataDir == "" {
+			if !a.help && !a.version {
+				return a, f, modeError("Data directory required: set --data-dir")
+			}
+			// Informational actions do not use the directory.
+			checked.DataDir = "."
+		}
+		if err := checked.Validate(); err != nil {
 			return a, f, fmt.Errorf("invalid configuration: %w", err)
 		}
 		seeds, err := node.NormalizeBootstrap(a.config.P2P, a.bootstrap)

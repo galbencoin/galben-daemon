@@ -152,6 +152,28 @@ func TestMiningCoordinatorCancellation(t *testing.T) {
 	}
 }
 
+func TestMiningSolutionAfterMempoolChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &coordinatorFixture{ready: true}
+	w := &scriptedMiner{next: func(w *scriptedMiner) (mineripc.Event, error) {
+		if w.id == 1 {
+			// The pool changes just before the worker reports its solution.
+			s.stale = true
+			return mineripc.Event{JobID: 1, Nonce: &[16]byte{}}, nil
+		}
+		cancel()
+		return mineripc.Event{JobID: w.id}, nil
+	}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := coordinateMining(ctx, s, func(context.Context) (miningWorker, error) { return w, nil }, log, time.Millisecond, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if s.completed != 1 || s.jobs != 2 {
+		t.Fatal("valid solution discarded", s.completed, s.jobs)
+	}
+}
+
 func TestMiningRestartLimit(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := &coordinatorFixture{ready: true}

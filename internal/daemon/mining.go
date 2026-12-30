@@ -255,7 +255,9 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 		}
 		finished := job
 		job = nil // SOLUTION has already stopped the search in the worker.
-		if ctx.Err() != nil || !source.Ready() || finished.Refresh() {
+		// Complete rejects an expired job. A newer mempool is not a reason to
+		// discard a valid block.
+		if ctx.Err() != nil || !source.Ready() {
 			log.Debug("Stale mining solution discarded", "job_id", id)
 			continue
 		}
@@ -272,7 +274,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 		case node.MiningStale:
 			log.Debug("Stale mining solution discarded", "job_id", id)
 		default:
-			log.Warn("Mining candidate rejected locally", "job_id", id)
+			log.Warn("Mining candidate rejected locally", "job_id", id, "cause", result.Cause)
 			miningWait(ctx, poll)
 		}
 	}

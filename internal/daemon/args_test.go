@@ -14,6 +14,25 @@ import (
 	"galben.org/node"
 )
 
+func TestMissingDefaultDirectory(t *testing.T) {
+	for _, name := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA"} {
+		t.Setenv(name, "")
+	}
+	dir := filepath.Join(t.TempDir(), "not-created")
+	for _, args := range [][]string{{"--help"}, {"--version"}, {"--print-config", "--data-dir", dir}} {
+		var out, stderr bytes.Buffer
+		if code := Run(t.Context(), args, &out, &stderr); code != ExitSuccess || out.Len() == 0 || stderr.Len() != 0 {
+			t.Fatal(args, code, stderr.String())
+		}
+	}
+	for _, args := range [][]string{nil, {"--print-config"}} {
+		var out, stderr bytes.Buffer
+		if code := Run(t.Context(), args, &out, &stderr); code != ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "--data-dir") {
+			t.Fatal(args, code, stderr.String())
+		}
+	}
+}
+
 func TestAllOperationalFlags(t *testing.T) {
 	defaults, err := node.DefaultConfig()
 	if err != nil {

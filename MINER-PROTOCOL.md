@@ -90,8 +90,9 @@ between jobs.
 
 A job expires when the node clock reaches its activation timestamp. G owns
 that clock. The coordinator must also retire jobs when `Ledger.Refresh`
-signals a changed tip or an applicable mempool update. It must recheck
-freshness after receiving a candidate and before calling `Ledger.Complete`.
+signals a changed tip or an applicable mempool update. After receiving a
+candidate, it must recheck the tip and the clock with `Ledger.CompleteFresh`.
+A mempool update retires a job but does not invalidate its solution.
 Transport deadlines never extend a job's lifetime. W follows cancellation
 from G, including on test networks with a simulated clock. The transport
 does not select jobs, validate consensus, sign, restart workers or relay blocks.

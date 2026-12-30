@@ -71,7 +71,7 @@ func buildVersion() string {
 // remains in the foreground until ctx is cancelled, then closes synchronously.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defaults, err := node.DefaultConfig()
-	if err != nil {
+	if err != nil && !errors.Is(err, node.ErrDefaultDir) {
 		logging.New(stderr, "warn", "text").With("component", "daemon").Error("Configuration defaults failed")
 		return ExitOperational
 	}
@@ -143,7 +143,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return ExitSuccess
 	}
-	if nodeLogConflict(a.config.DataDir, a.logs.LogFile) {
+	if a.config.DataDir != "" && nodeLogConflict(a.config.DataDir, a.logs.LogFile) {
 		diagnostic.Error("Log files must be outside node network directories")
 		return ExitUsage
 	}

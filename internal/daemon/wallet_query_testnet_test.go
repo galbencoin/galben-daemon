@@ -189,6 +189,14 @@ func TestWalletQueriesAndStake(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// The first answer can be lost. A retry after the confirmation is not a
+	// rejection, even if the wallet has not synchronized yet.
+	if err := w.BroadcastGenesisWithdrawal(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rows := w.History(0, 1); len(rows) != 1 || rows[0].Status != wallet.StatusPending {
+		t.Fatal("confirmed payment recorded as rejected", rows)
+	}
 	query(w, "history", &history)
 	if len(history.Records) != 1 || history.Records[0].Status != wallet.StatusConfirmed || history.Records[0].Confirmations != 1 {
 		t.Fatal(history)

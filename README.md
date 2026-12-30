@@ -78,7 +78,9 @@ remote wallet endpoint.
 `--data-dir` sets the base directory. The default is `~/.local/share/galben`
 on Linux, `~/Library/Application Support/Galben` on macOS and
 `%LOCALAPPDATA%\Galben` on Windows. The node stores its data in the `mainnet`
-or `testnet` subdirectory, and only one process can use it at a time.
+or `testnet` subdirectory, and only one process can use it at a time. The
+option is mandatory if the default cannot be resolved, for example in a
+service without `HOME`.
 
 | Path | Content |
 | --- | --- |
@@ -788,7 +790,9 @@ rules, different data directories and ports, and explicit bootstrap.
 
 A change in tip, expiry or a mempool revision after the configured refresh
 interval cancels the retained job; the coordinator discards late or
-duplicate responses. The healthy worker reports progress at least once
+duplicate responses. A solution received before that cancellation is still
+submitted if only the mempool changed. A block that the node rejects is
+logged with a stable cause. The healthy worker reports progress at least once
 per second; a blocked IPC operation, or a search without progress, times
 out after five seconds.
 `PendingActivation` means validated and eligible for relay, but not yet
