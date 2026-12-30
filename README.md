@@ -771,8 +771,8 @@ the P2P identity; no payout private key is required. Wallet-controlled
 stake deposits are not supplied by this coordinator; any mandatory stake
 requirements still apply. With the default testnet rules this coordinator
 can mine through height 10. At height 11 it cannot produce a valid block
-because the required deposit is missing. A candidate format rejection
-can have this cause. For a longer experiment without deposits, raise
+because the required deposit is missing. The construction warning then
+reports `invalid_stake`. For a longer experiment without deposits, raise
 `--test-stake-activation-height` on every peer.
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
