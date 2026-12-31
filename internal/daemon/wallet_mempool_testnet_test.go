@@ -72,6 +72,10 @@ func TestWalletQueriesWithUnfundedPayments(t *testing.T) {
 			t.Fatal("unfunded payment not admitted", err)
 		}
 	}
+	// The daemon does this in the background.
+	if err := w.Sync(); err != nil {
+		t.Fatal(err)
+	}
 	handler := rpcRequestHandler(arguments{config: cfg}, n, w)
 	result, err := handler(ctx, rpc.Request{Version: rpc.Version, Method: "wallet.balance"})
 	if err != nil {

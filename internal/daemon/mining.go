@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"galben.org/daemon/internal/mineripc"
@@ -174,11 +175,22 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 	var failures uint64
 	var lastWarning time.Time
 	meter := miningMeter{log: log, since: time.Now()}
-	// Log each reason for waiting only once.
+	// Publish the reason of a pause, or an empty text while there is a job.
+	observe := func(string) {}
+	if o, ok := source.(interface{ Observe(string) }); ok {
+		observe = o.Observe
+	}
+	// Log each reason for waiting only once. The user must act if the deposit is
+	// missing, so that one is more visible.
 	waiting := func(cause string) {
 		if cause != waitCause {
-			log.Debug("[daemon] Mining waiting", "cause", cause)
+			level := slog.LevelDebug
+			if strings.HasPrefix(cause, "stake_") {
+				level = slog.LevelWarn
+			}
+			log.Log(ctx, level, "[daemon] Mining waiting", "cause", cause)
 			waitCause = cause
+			observe(cause)
 		}
 	}
 	for {
@@ -219,13 +231,14 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			if err != nil {
 				// Eligibility, clock or local resource failures do not indicate
 				// a broken worker. Wait rather than spinning or restarting it.
-				cause, normal := node.MiningBuildCause(err)
+				cause, normal := miningBuildCause(err)
 				if normal {
 					waiting(cause)
 				} else {
 					// Repeated failures are counted and reported once per
 					// interval.
 					waitCause = ""
+					observe(cause)
 					now := time.Now()
 					if cause != failedCause {
 						failedCause, failures = cause, 1
@@ -265,6 +278,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 				lastWarning = time.Time{}
 			}
 			waitCause = ""
+			observe("")
 			started = time.Now()
 			log.Debug("[daemon] Mining job started", "job_id", id, "height", meter.height, "expected_hashes", meter.expected)
 		}

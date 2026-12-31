@@ -45,21 +45,29 @@ type walletRecordView struct {
 	Timestamp, Until, Height, Confirmations uint64
 	Block                                   string
 	Local, Internal                         bool
+	// Category and Amount are what a person wants to see of the record.
+	Category wallet.Category
+	Amount   string
+	// Relayed reports whether other nodes know the transaction. Only a running
+	// daemon can tell.
+	Relayed *bool `json:",omitempty"`
 }
 
 // walletRecords converts the records of one page.
-func walletRecords(records []wallet.Record) []walletRecordView {
+func walletRecords(w *wallet.Wallet, records []wallet.Record) []walletRecordView {
 	rows := make([]walletRecordView, 0, len(records))
 	for _, r := range records {
 		payments := make([]walletPaymentView, 0, len(r.Payments))
 		for _, p := range r.Payments {
 			payments = append(payments, walletPaymentView{p.Address, p.Amount.String()})
 		}
+		category, amount := w.Categorize(r)
 		rows = append(rows, walletRecordView{
 			ID: hex.EncodeToString(r.ID[:]), Group: hex.EncodeToString(r.Group[:]), Status: r.Status, Type: r.Type,
 			Source: r.Source, Payments: payments, Fee: r.Fee.String(), Debit: r.Debit.String(),
 			Timestamp: r.Timestamp, Until: r.Until, Height: r.Height, Confirmations: r.Confirmations,
 			Block: hex.EncodeToString(r.Block[:]), Local: r.Local, Internal: r.Internal,
+			Category: category, Amount: amount.String(),
 		})
 	}
 	return rows
@@ -100,21 +108,35 @@ type walletBalanceResult struct {
 	walletTipView
 	Address string
 	Balance walletBalanceView
+	// HistoryCurrent reports whether the pending and spendable amounts are up
+	// to date. The other ones always are.
+	HistoryCurrent bool
 }
 
-// walletHistoryResult is the JSON result of a history or pending query.
+// walletBalance converts the balances of a tip.
+func walletBalance(address string, b wallet.Balance, tip api.Tip, current bool) walletBalanceResult {
+	return walletBalanceResult{walletTip(tip), address, walletBalanceView{
+		b.Total.String(), b.Available.String(), b.Locked.String(), b.Immature.String(),
+		b.PendingIncoming.String(), b.PendingOutgoing.String(), b.Spendable.String(),
+	}, current}
+}
+
+// walletHistoryResult is the JSON result of a history or pending query. Current
+// reports whether its tip is still the active one.
 type walletHistoryResult struct {
 	walletTipView
 	Scope         string
 	Offset, Limit int
 	Records       []walletRecordView
+	Current       bool
 }
 
-// walletAddressView is a public address without its private label.
+// walletAddressView is a public address with the label of its owner.
 type walletAddressView struct {
 	Index    uint64
 	Address  string
 	Archived bool
+	Label    string
 }
 
 // walletAddressesResult is one page of addresses.
@@ -140,7 +162,7 @@ func walletAddresses(ctx context.Context, w *wallet.Wallet, offset, limit int) (
 			if err := ctx.Err(); err != nil {
 				return walletAddressesResult{}, err
 			}
-			result.Addresses = append(result.Addresses, walletAddressView{e.Index, e.Address, e.Archived})
+			result.Addresses = append(result.Addresses, walletAddressView{e.Index, e.Address, e.Archived, e.Label})
 		}
 	}
 	return result, ctx.Err()
@@ -160,10 +182,7 @@ func walletQueryResult(ctx context.Context, w *wallet.Wallet, b api.Backend, m m
 		if err != nil {
 			return nil, err
 		}
-		view = walletBalanceResult{walletTip(tip), m.walletAddress, walletBalanceView{
-			balance.Total.String(), balance.Available.String(), balance.Locked.String(), balance.Immature.String(),
-			balance.PendingIncoming.String(), balance.PendingOutgoing.String(), balance.Spendable.String(),
-		}}
+		view = walletBalance(m.walletAddress, balance, tip, true)
 	case "history", "pending":
 		var records []wallet.Record
 		if m.walletAction == "history" {
@@ -171,7 +190,7 @@ func walletQueryResult(ctx context.Context, w *wallet.Wallet, b api.Backend, m m
 		} else {
 			records = w.PendingHistory(m.walletHistoryOffset, m.walletHistoryLimit)
 		}
-		view = walletHistoryResult{walletTip(tip), "retained-and-cached", m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(records)}
+		view = walletHistoryResult{walletTip(tip), "retained-and-cached", m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(w, records), true}
 	default:
 		return nil, wallet.ErrInvalid
 	}

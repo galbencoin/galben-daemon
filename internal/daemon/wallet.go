@@ -63,15 +63,26 @@ func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, err
 
 // openLocalWallet opens a wallet that uses the ledger of the running node.
 func openLocalWallet(n *node.Node, m modeOptions, logger *slog.Logger) (*wallet.Wallet, error) {
-	backend, err := n.WalletBackend()
+	cfg, _, err := walletConfig(n, logger)
 	if err != nil {
 		return nil, err
+	}
+	return openWallet(m, cfg)
+}
+
+// walletConfig connects a wallet with the ledger of the running node. It also
+// returns the height of the active tip.
+func walletConfig(n *node.Node, logger *slog.Logger) (wallet.Config, uint64, error) {
+	backend, err := n.WalletBackend()
+	if err != nil {
+		return wallet.Config{}, 0, err
 	}
 	tip, err := backend.Tip()
 	if err != nil {
-		return nil, err
+		return wallet.Config{}, 0, err
 	}
-	return openWallet(m, wallet.Config{Network: tip.Network, Backend: backend, Logger: logger})
+	synchronized := func() bool { return nodeSynchronized(n.Diagnostics()) }
+	return wallet.Config{Network: tip.Network, Backend: backend, Synchronized: synchronized, Logger: logger}, tip.Height, nil
 }
 
 // openWallet checks the files and opens an existing wallet.

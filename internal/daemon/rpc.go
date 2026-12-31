@@ -4,13 +4,19 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	"galben.org/node"
-	api "galben.org/node/walletapi"
 	"galben.org/rpc"
 	"galben.org/wallet"
+)
+
+// Limits of a request. The ones that open, search or sign with a wallet can
+// need several seconds.
+const (
+	rpcTimeout       = 3 * time.Second
+	rpcWalletTimeout = 30 * time.Second
 )
 
 // readRPCConfiguration checks the paths and reads the credentials before the
@@ -44,19 +50,6 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 	return rpc.DecodeCredentials(raw)
 }
 
-// startRPC starts the server with the operations of this daemon.
-func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func(), logger *slog.Logger) (*rpc.Server, error) {
-	timeout := 3 * time.Second
-	if w != nil {
-		// Chain-dependent wallet requests synchronize the full history.
-		timeout = 15 * time.Second
-	}
-	return rpc.Start(rpc.Config{
-		Socket: a.modes.rpcSocket, Credentials: a.rpcCredentials, Timeout: timeout, Stop: stop,
-		RequestHandler: rpcRequestHandler(a, n, w), Logger: logger,
-	})
-}
-
 // errRPCStopped is the cause of a shutdown after an RPC failure.
 var errRPCStopped = errors.New("local RPC stopped unexpectedly")
 
@@ -69,111 +62,153 @@ func watchRPC(ctx context.Context, done <-chan struct{}, cancel context.CancelCa
 	}
 }
 
-// rpcRequestHandler connects the RPC methods with the node and the wallet. It
-// is the adapter between both libraries.
+// startupView describes the opening of the node. Percent is nil while the total
+// is unknown.
+type startupView struct {
+	Stage       string
+	Done, Total uint64
+	Percent     *float64
+}
+
+// statusResult is the result of status. Startup is nil once the node is open.
+type statusResult struct {
+	node.Diagnostics
+	Startup *startupView
+}
+
+// miningStatusResult is the result of mining.status. Waiting is the reason why
+// there is no job, and it is empty while the miner works.
+type miningStatusResult struct {
+	Enabled bool
+	Waiting string `json:",omitempty"`
+}
+
+// localService connects the RPC methods with the node and the wallets. It exists
+// before the node, so that a client can follow the opening and stop it.
+type localService struct {
+	arguments arguments
+	log       *slog.Logger
+	startup   atomic.Pointer[startupView]
+	running   atomic.Pointer[runningNode]
+	waiting   atomic.Pointer[string]
+}
+
+// runningNode contains what is available after the opening. The wallets are nil
+// if the service is disabled.
+type runningNode struct {
+	node    *node.Node
+	wallets *walletManager
+}
+
+// newLocalService returns a service whose node has not started to open.
+func newLocalService(a arguments, logger *slog.Logger) *localService {
+	s := &localService{arguments: a, log: logger}
+	s.progress(node.StageOpeningStorage, 0, 0)
+	return s
+}
+
+// progress publishes the advance of the opening.
+func (s *localService) progress(stage string, done, total uint64) {
+	v := &startupView{Stage: stage, Done: done, Total: total}
+	if total != 0 {
+		percent := 100 * float64(min(done, total)) / float64(total)
+		v.Percent = &percent
+	}
+	s.startup.Store(v)
+}
+
+// open makes every method available.
+func (s *localService) open(n *node.Node, wallets *walletManager) {
+	s.running.Store(&runningNode{n, wallets})
+}
+
+// observeMining records why the miner waits, or an empty text if it works.
+func (s *localService) observeMining(cause string) { s.waiting.Store(&cause) }
+
+// rpcRequestHandler answers the requests about a node that is already open, with
+// a wallet that the daemon opened. A nil wallet disables its methods.
 func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestHandler {
-	// Hold the same gate across sync, reading, converting and checking the
-	// tip. Waiting RPCs can cancel; Close joins the active request before
-	// the daemon closes the wallet or ledger.
-	walletCalls := make(chan struct{}, 1)
-	return func(ctx context.Context, req rpc.Request) (any, error) {
-		method := req.Method
-		if err := ctx.Err(); err != nil {
+	logger := slog.New(slog.DiscardHandler)
+	s := newLocalService(a, logger)
+	var wallets *walletManager
+	if w != nil {
+		wallets = newWalletManager(a, n, logger)
+		wallets.adopt(w)
+	}
+	s.open(n, wallets)
+	return s.handle
+}
+
+// handle runs one request.
+func (s *localService) handle(ctx context.Context, req rpc.Request) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r := s.running.Load()
+	if r == nil {
+		if req.Method == rpc.MethodStatus {
+			return s.starting(), nil
+		}
+		return nil, rpc.NewError(rpc.CodeStarting)
+	}
+	switch rpc.RequiredPermission(req.Method) {
+	case rpc.Wallet, rpc.Spend:
+		if err := rpc.ValidateParams(req.Method, req.Params); err != nil {
 			return nil, err
 		}
-		switch method {
-		case rpc.MethodMiningStatus:
-			return struct{ Enabled bool }{a.modes.Mining}, nil
-		case rpc.MethodWalletStatus, rpc.MethodWalletAddresses, rpc.MethodWalletBalance, rpc.MethodWalletHistory, rpc.MethodWalletPending:
-			if err := rpc.ValidateParams(method, req.Params); err != nil {
-				return nil, err
+		if r.wallets == nil {
+			if req.Method == rpc.MethodWalletStatus {
+				return struct{ Enabled bool }{false}, nil
 			}
-			if w == nil {
-				if method == rpc.MethodWalletStatus {
-					return struct{ Enabled bool }{false}, nil
-				}
-				return nil, rpc.ErrUnavailable
-			}
-			select {
-			case walletCalls <- struct{}{}:
-				defer func() { <-walletCalls }()
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if method == rpc.MethodWalletStatus {
-				return struct {
-					Enabled bool
-					Mode    string
-				}{true, walletMode(w.Mode())}, ctx.Err()
-			}
-			offset, limit := req.Params.Page()
-			if method == rpc.MethodWalletAddresses {
-				return walletAddresses(ctx, w, offset, limit)
-			}
-			if !a.config.TxIndex || !a.config.AddressIndex {
-				return nil, rpc.ErrWalletIndexes
-			}
-			m := modeOptions{walletAction: strings.TrimPrefix(method, "wallet."), walletHistoryOffset: offset, walletHistoryLimit: limit}
-			if req.Params != nil && req.Params.Address != nil {
-				m.walletAddress = *req.Params.Address
-				if _, err := api.Decode(m.walletAddress); err != nil {
-					return nil, rpc.ErrInvalidParams
-				}
-				owned := false
-				for _, entry := range w.Addresses() {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-					if entry.Address == m.walletAddress {
-						owned = true
-						break
-					}
-				}
-				if !owned {
-					return nil, rpc.ErrInvalidParams
-				}
-			}
-			backend, err := n.WalletBackend()
-			if err != nil {
-				return nil, rpc.ErrWalletBackend
-			}
-			view, err := walletQueryResult(ctx, w, backend, m)
-			switch {
-			case errors.Is(err, api.ErrHistoryIndex):
-				return nil, rpc.ErrWalletIndexes
-			case errors.Is(err, wallet.ErrBackend):
-				return nil, rpc.ErrWalletBackend
-			default:
-				return view, err
-			}
-		}
-		d := n.Diagnostics()
-		// Do not expose arbitrary dependency diagnostics.
-		if d.MaintenanceError != "" {
-			d.MaintenanceError = "maintenance error"
-		}
-		if d.Progress.Error != "" {
-			d.Progress.Error = "synchronization error"
-		}
-		switch method {
-		case rpc.MethodStatus:
-			return d, nil
-		case rpc.MethodPeers:
-			return d.Peers, nil
-		case rpc.MethodSync:
-			return d.Progress, nil
-		case rpc.MethodBlockchainInfo:
-			return struct {
-				Network, ChainID, Genesis, Tip string
-				Height                         uint64
-			}{d.Network, d.ChainID, d.Genesis, d.Tip, d.Height}, nil
-		case rpc.MethodMempoolInfo:
-			return d.Mempool, nil
-		default:
 			return nil, rpc.ErrUnavailable
 		}
+		return r.wallets.handle(ctx, req)
 	}
+	switch req.Method {
+	case rpc.MethodMiningStatus:
+		result := miningStatusResult{Enabled: s.arguments.modes.Mining}
+		if cause := s.waiting.Load(); cause != nil && result.Enabled {
+			result.Waiting = *cause
+		}
+		return result, nil
+	case rpc.MethodGenesisStatus:
+		return genesisStatus(ctx, r.node)
+	}
+	d := r.node.Diagnostics()
+	// Do not expose arbitrary dependency diagnostics.
+	if d.MaintenanceError != "" {
+		d.MaintenanceError = "maintenance error"
+	}
+	if d.Progress.Error != "" {
+		d.Progress.Error = "synchronization error"
+	}
+	switch req.Method {
+	case rpc.MethodStatus:
+		return statusResult{Diagnostics: d}, nil
+	case rpc.MethodPeers:
+		return d.Peers, nil
+	case rpc.MethodSync:
+		return d.Progress, nil
+	case rpc.MethodBlockchainInfo:
+		return struct {
+			Network, ChainID, Genesis, Tip string
+			Height                         uint64
+		}{d.Network, d.ChainID, d.Genesis, d.Tip, d.Height}, nil
+	case rpc.MethodMempoolInfo:
+		return d.Mempool, nil
+	default:
+		return nil, rpc.ErrUnavailable
+	}
+}
+
+// starting is the status before the node has any data. Its state does not exist
+// in the node, which cannot report anything yet.
+func (s *localService) starting() statusResult {
+	const state = "Starting"
+	return statusResult{Startup: s.startup.Load(), Diagnostics: node.Diagnostics{
+		Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, State: state,
+		ListenAddresses: []string{}, Peers: []node.PeerInfo{},
+		Progress: node.SyncProgress{State: state, Sources: []string{}},
+		Storage:  node.StorageInfo{PruneGiB: s.arguments.config.PruneGiB},
+	}}
 }

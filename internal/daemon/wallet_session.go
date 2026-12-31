@@ -24,9 +24,10 @@ func walletUnlockDuration(m modeOptions) time.Duration {
 }
 
 // Reauthenticate every unlock using the private password file. Revoke any
-// existing session first, so a failed reauthentication leaves it locked.
+// existing session first, so a failed reauthentication leaves it locked. A
+// staking session is independent and continues.
 func unlockLocalWallet(w *wallet.Wallet, m modeOptions) error {
-	w.Lock()
+	w.LockPayments()
 	if w.Mode() == wallet.WatchOnly {
 		return wallet.ErrLocked
 	}

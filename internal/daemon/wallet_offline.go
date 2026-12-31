@@ -85,7 +85,7 @@ func offlineHistory(ctx context.Context, w *wallet.Wallet, m modeOptions, out io
 		Records          []walletRecordView
 	}{
 		hex.EncodeToString(network.ChainID[:]), hex.EncodeToString(network.Genesis[:]),
-		true, false, "cached-only", height, m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(records),
+		true, false, "cached-only", height, m.walletHistoryOffset, m.walletHistoryLimit, walletRecords(w, records),
 	}
 	if err := ctx.Err(); err != nil {
 		return err

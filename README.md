@@ -10,7 +10,7 @@ the `galben.org/wallet` and `galben.org/rpc` modules.
 
 ```text
                  +------------------------ galbend -------------------------+
-galben-cli ----> | galben-rpc server -> rpcRequestHandler -+-> galben-node  | <--> other nodes
+galben-cli ----> | galben-rpc server -> localService ------+-> galben-node  | <--> other nodes
   Unix socket    |                                         |      |         |      28444 TCP, UDP
                  |                                         +-> galben-wallet|
 galben-miner <-> | mineripc session <- mining coordinator <------ |         |
@@ -22,7 +22,8 @@ galben-miner <-> | mineripc session <- mining coordinator <------ |         |
 | Phase | Steps |
 | --- | --- |
 | Start | Parse flags -> check modes and paths -> open logs -> open node -> open wallet -> start RPC -> start mining |
-| Run | The node works in the background. Mining runs in the foreground, or the daemon waits for a signal. |
+| Start with `--rpc-auto` | The same, but RPC starts before the node and reports its progress |
+| Run | The node works in the background. The history of the open wallet and the announcement of its payments too. Mining runs in the foreground, or the daemon waits for a signal. |
 | One-shot wallet action | Open node -> open wallet -> print the result or write the file -> close |
 | Stop | RPC -> wallet session and wallet -> node |
 
@@ -32,9 +33,11 @@ A signal, an authorized `stop` request, an RPC failure or a node that stops by i
 
 | Port | Adapter | Files |
 | --- | --- | --- |
-| `rpc.RequestHandler` | Node diagnostics and wallet queries | `rpc.go`, `wallet_query.go` |
+| `rpc.RequestHandler` | `localService`: node diagnostics, and the operations of the wallet manager | `rpc.go`, `wallet_manager.go`, `wallet_query.go` |
+| Background tasks of a wallet | Synchronization, announcement of payments and genesis withdrawal | `wallet_sync.go`, `wallet_send.go`, `wallet_withdraw.go` |
+| Private endpoint of `--rpc-auto` | Directory, lock, socket or pipe, tokens and `rpc.json` | `rpc_auto.go` |
 | `walletapi.Backend` | Supplied by `Node.WalletBackend()` to the wallet | `wallet.go`, `wallet_provision.go` |
-| `miningSource`, `miningJob` | `nodeMiningSource`, over `node.Mining` | `mining.go` |
+| `miningSource`, `miningJob` | `stakingSource`, over `node.Mining` and the stake deposits of the wallet | `mining.go`, `mining_stake.go` |
 | `miningWorker` | `mineripc.Session`, over the process of `galben-miner` | `internal/mineripc` |
 | `slog.Handler` | Component filter, rotating file and bridge for libp2p logs | `internal/logging` |
 | POSIX signals, or Ctrl+C and named events on Windows | Shutdown, and optional wallet lock and unlock | `cmd/galbend`, `wallet_session.go` |
@@ -45,7 +48,7 @@ A signal, an authorized `stop` request, an RPC failure or a node that stops by i
 | --- | --- | --- | --- |
 | P2P | TCP and UDP (QUIC v1) | 28444 | `--p2p-port`, `--p2p-listen-address` |
 | mDNS | UDP multicast 5353 | Disabled | `--p2p-mdns`, testnet only |
-| RPC | Unix socket or Windows named pipe, HTTP | Disabled | `--rpc`, `--rpc-socket` |
+| RPC | Unix socket or Windows named pipe, HTTP | Disabled | `--rpc-auto`, or `--rpc` and `--rpc-socket` |
 | Miner | stdin and stdout of the child process | Disabled | `--mining`, `--miner-path` |
 
 Only the P2P port needs a firewall rule, and only to accept inbound peers.
@@ -83,7 +86,7 @@ go build -tags testnet -o galbend-testnet ./cmd/galbend
 
 Replace `PAYOUT_ADDRESS` with a Galben address and `PEER_ID_A` with the `peer_id` in the `[daemon] Node started` message of the first node. [Create or restore a local wallet](#create-or-restore-a-local-wallet) explains how to obtain an address.
 
-With the default rules, mining stops producing blocks before height 11, because every later block requires a stake that the daemon does not supply. For a longer test, pass the same `--test-stake-activation-height` value to both nodes.
+With the default rules, mining stops before height 11 until a wallet supplies the stake deposits; see [Mining with a local worker](#mining-with-a-local-worker). To test without deposits, pass the same `--test-stake-activation-height` value to both nodes.
 
 ## Build
 
@@ -129,6 +132,19 @@ Boolean options accept `--name` or `--name=false`. The configuration command
 prints JSON containing the compiled network, protocol version and public
 node settings, with no key or credential data.
 
+A program can use `--print-config` to validate settings without starting the
+node, and to find the daemon later:
+
+| Field | Content |
+| --- | --- |
+| `Version` | Version of the executable |
+| `RPCRevision` | Integer that increases with every extension of the RPC |
+| `RPCFile` | Path of the `rpc.json` that `--rpc-auto` publishes |
+| `WalletDir` | Directory of the wallets that RPC manages |
+
+A setting that is not valid returns exit code 2 and an error with its name and a
+stable code. [Shutdown and exit codes](#shutdown-and-exit-codes) describes it.
+
 ### Service selection
 
 There are two runnable combinations: the full node, with optional mining,
@@ -152,7 +168,8 @@ Mining requires a local node to supply jobs. Mining options require
 `--wallet` and are mutually exclusive. Both modes require `--node=false`.
 These checks validate requests before starting any services. An existing
 local wallet requires `--wallet-file` and `--wallet-password-file`, which
-are rejected without `--wallet`. The daemon does not yet connect to a
+are rejected without `--wallet`. With `--rpc-auto` and without them, RPC manages
+the wallets. The daemon does not yet connect to a
 remote wallet endpoint.
 
 ### Data directory
@@ -171,6 +188,8 @@ service without `HOME`.
 | `peers.json` | Known peers |
 | `mining.seed` | Block signer, created only when mining is enabled |
 | `node.lock` | Directory lock |
+| `rpc/` | Connection file, lock and socket of `--rpc-auto` |
+| `wallets/` | Wallets managed by RPC, unless `--wallet-dir` selects another directory |
 | `temporary/`, `pending/` | Left by earlier versions, currently unused |
 
 ### Node options
@@ -234,7 +253,37 @@ options.
 
 ### Local RPC
 
-Enable RPC only with a running local node:
+There are two ways to enable RPC. `--rpc-auto` is meant for a program that starts
+the daemon, such as a graphical interface:
+
+```sh
+./galbend-testnet --data-dir ./data --rpc-auto --wallet --stop-on-stdin-eof --log-format json
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--rpc-auto` | false | Enables RPC. The daemon manages its directory, socket, tokens and connection file. |
+| `--wallet-dir` | `<data-dir>/<network>/wallets` | Directory of the managed wallets. It is created if it does not exist. Changing it does not move any wallet. |
+| `--stop-on-stdin-eof` | false | Shuts down in order when the standard input closes, so the daemon never outlives the program that started it |
+
+With `--rpc-auto` the daemon uses the private directory `<data-dir>/<network>/rpc`:
+
+1. It takes an exclusive lock. Another daemon with the same directory fails with
+   the code `directory_locked`.
+2. It removes the socket and the connection file that a crash may have left.
+3. It generates new tokens for the five permissions.
+4. It opens the socket, or a named pipe with a random name on Windows. If the path
+   of the socket is too long for the system, it uses a private temporary directory.
+5. It publishes `rpc.json`, a private file with the endpoint, the process and the
+   tokens. It removes the file on shutdown.
+
+RPC then starts before the node. Until the node is open, `status` reports the
+state `Starting` with the stage and its progress, `stop` cancels the opening and
+the other methods return `starting`. An interrupted index rebuild continues in the
+next start.
+
+To choose the socket and the tokens yourself, use the following options with a
+running local node:
 
 ```sh
 ./galbend-testnet --rpc --rpc-socket /private/galben/rpc.sock \
@@ -244,8 +293,9 @@ Enable RPC only with a running local node:
 Create the private socket directory (mode 0700) and credentials file
 (mode 0600) beforehand. The socket path must not exist. On Windows the path
 is the name of a pipe, such as `\\.\pipe\galbend-testnet`, and needs no
-directory. Use separate random tokens for read, stop, mining and wallet
-access. RPC options require
+directory. Use separate random tokens for read, stop, mining, wallet and spend
+access. An existing file without `spend` keeps working and allows no changes. RPC
+options require
 `--rpc`; RPC cannot accompany offline or one-shot wallet actions.
 `--print-config` reports only whether RPC paths are set, not their values.
 Invalid credential files prevent node startup. The server does not open a
@@ -257,18 +307,73 @@ backend is included.
 
 With an open local wallet and its separate RPC wallet credential, the
 client can query public addresses, balances, history and pending records.
-Enable `--tx-index --address-index` for the chain-dependent queries. No
-query unlocks the wallet or authorizes signing. Queries use the existing
-wallet and ledger, serialize synchronization, and return an error if the
-tip changes or indexes are missing. Wallet addresses can be listed without
-those indexes. Only page-sized public address and transaction records are
-returned; private labels and raw transaction bytes are excluded.
+Enable `--tx-index --address-index` for the history. No
+query unlocks the wallet or authorizes signing. Raw transaction bytes are
+excluded.
 
-The server timeout is 3 seconds without a wallet and 15 seconds with a
+A background task keeps the history up to date. It reads the chain when the tip or
+the mempool changes, at most every 2 seconds, and it waits while the node downloads
+old blocks. Without peers it also works, so a payment can be prepared offline. The
+queries answer at once with what is stored, and `Current` or `HistoryCurrent`
+reports whether it belongs to the active tip. The balance and the addresses need no
+indexes.
+
+The server timeout is 3 seconds without a wallet and 30 seconds with a
 wallet, for all methods on that socket. The CLI defaults to 8 seconds.
-Use `--timeout 20s` on the client for longer requests. Balance, history and
-pending calls synchronize the full wallet before pagination. Large histories
-or concurrent calls can still time out. The wallet file limit is 128 MiB.
+The wallet file limit is 128 MiB.
+
+### Wallets managed by RPC
+
+With `--wallet --rpc-auto` and without `--wallet-file`, a client with the `spend`
+token creates, restores, opens and closes the wallets. Each one is a file
+`<name>.glbwallet`, and at most one is open. Both indexes are enabled unless
+`--tx-index=false` or `--address-index=false` is explicit.
+
+- A wallet opens locked. Opening the one that is already open only checks the
+  password and ends its full session.
+- `wallet.lock` never waits for another operation, and it also ends a staking
+  session. The operations that change the wallet run one at a time.
+- `wallet.restore` searches the used addresses if the node is synchronized. If not,
+  `DiscoveryPending` stays true. Call `wallet.discover` later, which needs the
+  password.
+- `HistoryComplete` is false if the node had already pruned blocks that the wallet
+  still had to read.
+
+With `--wallet-file` RPC cannot replace the wallet, but the other operations also
+work with a `spend` token.
+
+#### Payments
+
+1. `wallet.prepare` needs an unlocked wallet and a current history. After a new
+   block it waits up to 5 seconds. It returns a plan that stays in memory for 5
+   minutes. The payment expires after 288 blocks, and the default fee is 0.00001 GLB.
+2. `wallet.send` signs the plan, saves the signatures and submits each part to the
+   local mempool. If there is a new block, it prepares the payment again, and
+   continues only if the sources, recipients, amounts and fees are the same.
+   Otherwise it returns `plan_changed`.
+3. A background task announces the payment to the peers.
+
+Repeating `wallet.send` with the same plan returns the same result and does not pay
+again. An expired plan, or one from before closing the wallet, returns
+`plan_not_found` and does not pay either.
+
+The background task announces every local transaction that is not confirmed: after
+sending it, after opening the wallet, which also covers a restart, and with the
+first peer. A failed attempt is repeated between 10 seconds and 5 minutes later.
+After a success the transaction is not announced again, because a periodic
+repetition would show other nodes who owns it. It works with a locked wallet.
+
+#### Genesis withdrawals
+
+`genesis.withdraw` takes an amount and withdraws it to the first address that is not
+archived. It chooses the issuances at random, subtracts the pending withdrawals and
+avoids remainders below 0.0001 GLB, which nobody could withdraw later. It sends one
+transaction per second in the background, because the network accepts only one per
+second and recipient. Each one expires after 24 blocks.
+
+It works with a locked wallet, because withdrawals have no signature or fee.
+`Withdrawal` in `wallet.status` shows the progress. Closing the wallet or the daemon
+cancels what has not been sent yet.
 
 ### Open and close a local wallet
 
@@ -401,7 +506,8 @@ When no startup unlock duration was specified, the daemon stays locked
 until the unlock signal; that signal uses the library default of 300
 seconds. An explicit duration is also used for subsequent unlocks.
 A failed reauthentication revokes the existing unlock and logs only a
-fixed diagnostic. These signals are opt-in local operator controls, not
+fixed diagnostic. An unlock does not end a staking session, but the lock request
+ends both. These signals are opt-in local operator controls, not
 a separate authentication boundary or reliable RPC transport: only
 trusted users who can signal the process and control the password file
 should operate them. Signals and events may coalesce; send one request at a
@@ -530,10 +636,12 @@ in hex), decimal strings `MaximumStake`, `MaximumFee`,
 3600 seconds). The daemon uses the library's staking-only mode instead
 of a general unlock and enforces the policy for this one request.
 The policy is not a persistent or unattended mining authorization.
-The daemon does not submit the stake to the mempool or supply it to a
-miner automatically. The caller must separately coordinate the
-matching block producer and parent. Stake authorization is not exposed
-through RPC, and no remote wallet is provided.
+This action does not submit the stake to the mempool or supply it to a
+miner. The caller must separately coordinate the
+matching block producer and parent. To mine with the local worker, use the RPC
+method `wallet.unlock_staking` instead, described in
+[Mining with a local worker](#mining-with-a-local-worker). No remote wallet is
+provided.
 
 Use trusted directories; request, policy, password, wallet, lock and
 output cannot alias each other or the configured log. The new binary
@@ -763,6 +871,43 @@ the process waits for the node to close. Exit codes:
   problem and start it again to recover the last durable state.
 - 2: invalid arguments or configuration.
 
+With `--stop-on-stdin-eof`, the end of the standard input also starts a clean
+shutdown, even while the node opens. In this mode the daemon survives a closed
+stderr, so the last log lines cannot interrupt it.
+
+The exit code and the last `ERROR` line in JSON format are a contract for the
+programs that start the daemon. The text can change, but these fields cannot:
+
+```json
+{"level":"ERROR","msg":"[daemon] Invalid configuration","component":"daemon","field":"PruneGiB","code":"below_minimum","limit":"5"}
+```
+
+With exit code 2, `field` is the name of the setting in the output of
+`--print-config`, and `limit` its accepted limit. Both are absent if the error does
+not belong to one setting. The line never contains the rejected value.
+
+| `code` with exit code 2 | Meaning |
+| --- | --- |
+| `required` | The setting has no value |
+| `below_minimum`, `above_maximum`, `out_of_range` | The value is outside `limit`, which can be another setting |
+| `testnet_only` | The setting does not exist on mainnet |
+| `invalid` | The value cannot be read or is not accepted |
+| `invalid_arguments` | The combination of options is not valid, or an option is unknown |
+
+| `code` with exit code 1 | Meaning |
+| --- | --- |
+| `address_in_use` | Another program uses the P2P port |
+| `permission_denied` | The system denied the access to a file, directory or port |
+| `no_space` | The volume is full, or below the reserve of `--min-free-disk-gib` |
+| `directory_locked` | Another daemon uses the data directory |
+| `initialization_failed` | Any other failure to open the node. `reason` adds a fixed description. |
+| `rpc_unavailable`, `invalid_rpc_configuration`, `rpc_stopped`, `rpc_close_failed` | Failures of the local RPC |
+| `log_file_unavailable` | The log file cannot be opened |
+| `signer_unavailable`, `miner_unavailable`, `miner_failed` | Failures of mining |
+| `node_stopped` | A storage failure stopped the node. Start it again to recover. |
+| `close_failed` | The node did not close correctly |
+| `wallet_unavailable`, or a code of the RPC such as `invalid_password` | The wallet of `--wallet-file` cannot be opened |
+
 ### Network addresses and bootstrap
 
 By default P2P listens on IPv4 and, when available, IPv6 wildcard addresses.
@@ -905,12 +1050,32 @@ The node creates a separate persistent block-signing seed
 unencrypted 32-byte file with private permissions. Protect and back it up;
 losing it changes the block signer. Do not copy it to multiple
 independent miners. The payout address is independent of this signer and
-the P2P identity; no payout private key is required. Wallet-controlled
-stake deposits are not supplied by this coordinator; any mandatory stake
-requirements still apply. With the default testnet rules this coordinator
-can mine through height 10. At height 11 it cannot produce a valid block
-because the required deposit is missing. The construction warning then
-reports `invalid_stake`. For a longer experiment without deposits, raise
+the P2P identity; no payout private key is required.
+
+From height 11, with the default rules, every block needs a stake deposit from the
+open wallet. Authorize it once with `wallet.unlock_staking`, which takes the
+password, a duration of up to 30 days and the source address:
+
+```json
+{"version":1,"method":"wallet.unlock_staking","params":{"password":"...","seconds":86400,"address":"glb1..."}}
+```
+
+The session can only sign deposits for the local miner. The daemon fixes the
+producer, the largest amount that a block can need and the fee. It is independent of
+the normal session, so unlocking the wallet for a payment does not stop mining. The
+deposit is signed once per parent block and used again for every candidate on it.
+
+While there is no deposit, mining waits. `mining.status` shows the reason in
+`Waiting`, and the log reports it once as a warning:
+
+| Reason | Solution |
+| --- | --- |
+| `stake_wallet_disabled` | Start the daemon with `--wallet` |
+| `stake_wallet_closed` | Open a wallet |
+| `stake_wallet_locked` | Call `wallet.unlock_staking` |
+| `stake_insufficient_funds` | Send funds to the source address, or choose another one |
+
+For a longer experiment without deposits, raise
 `--test-stake-activation-height` on every peer.
 
 Normally mining waits for an accepted peer and `Synced` state; it pauses
@@ -972,11 +1137,13 @@ Requirements:
 | --- | --- | --- |
 | Executable | `./galbend-testnet` | `.\galbend-testnet.exe` |
 | `--rpc-socket` | `/private/galben/rpc.sock` | `\\.\pipe\galbend-testnet` |
+| Endpoint of `--rpc-auto` | `<data-dir>/<network>/rpc/galbend.sock` | `\\.\pipe\galbend-<network>-<random>` |
 | Make a file private | `chmod 600` | Keep it in the user profile, or use `icacls` |
 | Lock the wallet | `kill -USR1 PID` | Event `wallet-lock` |
 | Unlock the wallet | `kill -USR2 PID` | Event `wallet-unlock` |
 | Stop from the same terminal | Ctrl+C | Ctrl+C |
 | Stop from another terminal | `kill PID` or RPC `stop` | RPC `stop` |
+| Stop from the program that started it | `--stop-on-stdin-eof` | `--stop-on-stdin-eof` |
 
 ### Build on Windows
 
@@ -1019,7 +1186,7 @@ $plain = [System.Net.NetworkCredential]::new("", $secure).Password
 # One random token per RPC permission.
 $tokens = @{}
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-foreach ($role in "read", "stop", "mining", "wallet") {
+foreach ($role in "read", "stop", "mining", "wallet", "spend") {
     $bytes = [byte[]]::new(32)
     $rng.GetBytes($bytes)
     $tokens[$role] = -join ($bytes | ForEach-Object { $_.ToString("x2") })

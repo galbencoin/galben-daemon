@@ -120,15 +120,11 @@ func saveWalletRecovery(path, phrase string) (bool, error) {
 
 // provisionLocalWallet creates a wallet for the network of the running node.
 func provisionLocalWallet(n *node.Node, m modeOptions, logger *slog.Logger) (*wallet.Wallet, bool, error) {
-	backend, err := n.WalletBackend()
+	cfg, height, err := walletConfig(n, logger)
 	if err != nil {
 		return nil, false, err
 	}
-	tip, err := backend.Tip()
-	if err != nil {
-		return nil, false, err
-	}
-	return provisionWallet(m, wallet.Config{Network: tip.Network, Backend: backend, Logger: logger}, tip.Height)
+	return provisionWallet(m, cfg, height)
 }
 
 // provisionWallet runs the selected creation action. The boolean reports
@@ -164,7 +160,7 @@ func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.W
 		if err != nil {
 			return nil, saved, err
 		}
-		w, err := wallet.Restore(m.walletFile, password, cfg, phrase)
+		w, err := wallet.CreateFromMnemonic(m.walletFile, password, cfg, phrase)
 		return w, saved, err
 	}
 	// Restoring unknown historical keys must not claim a new creation

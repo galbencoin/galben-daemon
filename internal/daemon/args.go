@@ -103,7 +103,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	f.IntVar(&p.TransactionTimeoutSeconds, "p2p-transaction-timeout-seconds", p.TransactionTimeoutSeconds, "Transaction request timeout in seconds")
 
 	if err := f.Parse(args); err != nil {
-		return a, f, err
+		return a, f, flagError(f, &a, err)
 	}
 	if f.NArg() != 0 {
 		return a, f, fmt.Errorf("unexpected argument %q", f.Arg(0))
@@ -111,8 +111,18 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 	if a.help && (a.version || a.printConfig) || a.version && a.printConfig {
 		return a, f, fmt.Errorf("help, version and print-config are mutually exclusive")
 	}
+	if a.modes.rpcAuto {
+		a.modes.RPC = true
+	}
 	if err := a.modes.validate(f); err != nil {
 		return a, f, err
+	}
+	if a.modes.managesWallets() {
+		// A wallet needs both indexes for its history. Respect an explicit choice.
+		chosen := make(map[string]bool)
+		f.Visit(func(option *flag.Flag) { chosen[option.Name] = true })
+		a.config.TxIndex = a.config.TxIndex || !chosen["tx-index"]
+		a.config.AddressIndex = a.config.AddressIndex || !chosen["address-index"]
 	}
 	if a.modes.Node && a.modes.Wallet && a.modes.requiresWalletIndexes() && (!a.config.TxIndex || !a.config.AddressIndex) {
 		return a, f, modeError("Wallet synchronization requires --tx-index and --address-index")
@@ -125,7 +135,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 		checked := a.config
 		if checked.DataDir == "" {
 			if !a.help && !a.version {
-				return a, f, modeError("Data directory required: set --data-dir")
+				return a, f, invalidSetting("DataDir", node.CodeRequired, "", "Data directory required: set --data-dir")
 			}
 			// Informational actions do not use the directory.
 			checked.DataDir = "."

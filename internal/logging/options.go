@@ -37,6 +37,25 @@ func (o Options) Validate() error {
 	return nil
 }
 
+// InvalidField returns the name of the first option that Validate rejects, or
+// an empty text.
+func (o Options) InvalidField() string {
+	valid := Options{LogMaxSizeMiB: 1, LogMaxFiles: 1}
+	for _, x := range []struct {
+		name string
+		only Options
+	}{
+		{"LogMaxSizeMiB", Options{LogMaxSizeMiB: o.LogMaxSizeMiB, LogMaxFiles: valid.LogMaxFiles}},
+		{"LogMaxFiles", Options{LogMaxSizeMiB: valid.LogMaxSizeMiB, LogMaxFiles: o.LogMaxFiles}},
+		{"LogComponents", Options{LogComponents: o.LogComponents, LogMaxSizeMiB: valid.LogMaxSizeMiB, LogMaxFiles: valid.LogMaxFiles}},
+	} {
+		if x.only.Validate() != nil {
+			return x.name
+		}
+	}
+	return ""
+}
+
 // componentHandler shows only the selected components. Daemon errors always
 // pass.
 type componentHandler struct {

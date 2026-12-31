@@ -24,6 +24,9 @@ type modeOptions struct {
 	remoteNode             string
 	rpcSocket              string
 	rpcCredentialsFile     string
+	rpcAuto                bool
+	stopOnStdinEOF         bool
+	walletDir              string
 	walletFile             string
 	walletPasswordFile     string
 	walletAction           string
@@ -67,6 +70,9 @@ func (m *modeOptions) register(f *flag.FlagSet) {
 	f.BoolVar(&m.RPC, "rpc", false, "Enable local RPC service")
 	f.StringVar(&m.rpcSocket, "rpc-socket", "", "Absolute Unix socket path in a private directory, or named pipe on Windows")
 	f.StringVar(&m.rpcCredentialsFile, "rpc-credentials-file", "", "Private JSON RPC credentials file")
+	f.BoolVar(&m.rpcAuto, "rpc-auto", false, "Enable local RPC with a socket, credentials and connection file managed by the daemon")
+	f.BoolVar(&m.stopOnStdinEOF, "stop-on-stdin-eof", false, "Shut down when the standard input closes")
+	f.StringVar(&m.walletDir, "wallet-dir", "", "Directory of the wallets managed by RPC (empty selects the one inside the network data directory)")
 	f.BoolVar(&m.offline, "offline", false, "Offline one-shot wallet operations")
 	f.StringVar(&m.remoteNode, "remote-node", "", "Remote wallet endpoint (unavailable)")
 	f.StringVar(&m.miningAddress, "mining-address", "", "Canonical Galben mining payout address")
@@ -90,10 +96,13 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 	// Record which groups of options the user has written explicitly.
 	var addressQuery, historyQuery, stakeOption, rpcOption bool
 	var walletOption, walletFileOption, recoveryOption, addressesOption, controlOption, miningOption, nodeOption, deviceOption bool
+	var walletDirOption bool
 	f.Visit(func(option *flag.Flag) {
 		switch option.Name {
 		case "rpc-socket", "rpc-credentials-file":
 			rpcOption = true
+		case "wallet-dir":
+			walletDirOption = true
 		case "offline", "remote-node":
 			walletOption = true
 		case "wallet-recovery-file":
@@ -114,7 +123,7 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 			miningOption, deviceOption = true, true
 		case "mining-address", "miner-path", "mining-allow-offline", "mining-refresh-seconds", "miner-backend", "miner-threads":
 			miningOption = true
-		case "help", "h", "version", "print-config", "node", "wallet", "mining", "rpc", "bootstrap-only",
+		case "help", "h", "version", "print-config", "node", "wallet", "mining", "rpc", "bootstrap-only", "rpc-auto", "stop-on-stdin-eof",
 			"data-dir", "log-level", "log-format", "log-components", "log-file", "log-max-size-mib", "log-max-files":
 			// Shared options do not require a node.
 		default:
@@ -153,7 +162,11 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 		return modeError("A wallet without a local node requires --offline or --remote-node")
 	case m.Wallet && !m.Node && !m.offline:
 		return modeError("Wallet service is unavailable without a local node")
-	case m.Wallet && (m.walletFile == "" || m.walletPasswordFile == ""):
+	case walletDirOption && !m.managesWallets():
+		return modeError("--wallet-dir requires --wallet and --rpc-auto without --wallet-file")
+	case m.managesWallets() && controlOption:
+		return modeError("Wallet session options require --wallet-file; managed wallets are unlocked by RPC")
+	case m.Wallet && !m.managesWallets() && (m.walletFile == "" || m.walletPasswordFile == ""):
 		return modeError("Local wallet requires --wallet-file and --wallet-password-file")
 	case m.Wallet && m.walletAction != "open" && m.walletAction != "inspect" && !m.provisionsWallet() && !m.requiresWalletIndexes() && m.walletAction != "new-address":
 		return modeError("Wallet action must be open, create, restore, create-watch-only, inspect, balance, history, pending, stake-authorize or new-address")
@@ -182,31 +195,41 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 	case controlOption && m.walletAction != "open":
 		return modeError("Wallet session controls require wallet action open")
 	case m.walletUnlockSeconds > maxWalletUnlockSeconds:
-		return modeError("Wallet unlock seconds must be between 0 and 3600")
+		return invalidSetting("WalletUnlockSeconds", node.CodeOutOfRange, "0-3600", "Wallet unlock seconds must be between 0 and 3600")
 	case m.walletControlSignals && !walletSignalsSupported:
 		return modeError("Wallet control signals are unavailable on this platform")
 	case m.Wallet && m.walletAction != "open" && m.Mining:
 		return modeError("Wallet one-shot actions cannot run with mining")
+	case rpcOption && m.rpcAuto:
+		return modeError("--rpc-auto manages its own socket and credentials")
+	case m.stopOnStdinEOF && !m.Node:
+		return modeError("--stop-on-stdin-eof requires a local node")
 	case rpcOption && !m.RPC:
 		return modeError("RPC options require --rpc")
 	case m.RPC && !m.Node:
 		return modeError("RPC requires a local node")
 	case m.RPC && m.Wallet && m.walletAction != "open":
 		return modeError("RPC cannot run with a wallet one-shot action")
-	case m.RPC && (m.rpcSocket == "" || m.rpcCredentialsFile == ""):
+	case m.RPC && !m.rpcAuto && (m.rpcSocket == "" || m.rpcCredentialsFile == ""):
 		return modeError("RPC requires --rpc-socket and --rpc-credentials-file")
 	case m.Mining && node.ValidateMiningAddress(m.miningAddress) != nil:
-		return modeError("Mining requires a valid --mining-address")
+		return invalidSetting("MiningAddress", node.CodeInvalid, "", "Mining requires a valid --mining-address")
 	case m.Mining && m.minerBackend != "auto" && m.minerBackend != "cpu" && m.minerBackend != "gpu":
-		return modeError("Mining backend must be auto, cpu or gpu")
+		return invalidSetting("MinerBackend", node.CodeInvalid, "", "Mining backend must be auto, cpu or gpu")
 	case deviceOption && (deviceErr != nil || m.minerBackend == "cpu"):
-		return modeError("GPU device requires auto or gpu and a nonnegative uint32 index")
+		return invalidSetting("MinerDevice", node.CodeInvalid, "", "GPU device requires auto or gpu and a nonnegative uint32 index")
 	case m.Mining && m.minerThreads > 256:
-		return modeError("Mining threads must be between 0 and 256")
+		return invalidSetting("MinerThreads", node.CodeOutOfRange, "0-256", "Mining threads must be between 0 and 256")
 	case m.Mining && m.minerPath == "":
-		return modeError("Mining requires --miner-path")
+		return invalidSetting("MinerPath", node.CodeRequired, "", "Mining requires --miner-path")
 	}
 	return nil
+}
+
+// managesWallets reports whether RPC creates, opens and closes the wallets,
+// instead of using a single file chosen on the command line.
+func (m modeOptions) managesWallets() bool {
+	return m.Wallet && m.rpcAuto && m.walletFile == "" && m.walletPasswordFile == ""
 }
 
 // provisionsWallet reports whether the action creates a wallet file.
