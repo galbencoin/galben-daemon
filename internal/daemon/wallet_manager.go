@@ -34,7 +34,6 @@ const (
 
 // States of the node that matter to the wallets.
 const (
-	stateSynced         = "Synced"
 	stateSyncingHeaders = "SyncingHeaders"
 	stateSyncingBlocks  = "SyncingBlocks"
 	stateStopping       = "Stopping"
@@ -217,6 +216,15 @@ func walletRPCError(err error) error {
 	return rpc.NewError(code)
 }
 
+// walletErrorCode returns only the code of the public error.
+func walletErrorCode(err error) string {
+	var public *rpc.Error
+	if errors.As(walletRPCError(err), &public) {
+		return public.Code
+	}
+	return rpc.CodeUnavailable
+}
+
 // run selects the operation. The methods without parameters receive nil, and the
 // other ones have already been validated.
 func (m *walletManager) run(ctx context.Context, req rpc.Request, s *activeWallet) (any, error) {
@@ -245,8 +253,13 @@ func (m *walletManager) run(ctx context.Context, req rpc.Request, s *activeWalle
 	// The following ones never wait for another operation.
 	switch req.Method {
 	case rpc.MethodWalletLock:
-		s.Lock()
+		// The deposits of the miner cannot spend anything, so they continue.
+		s.LockPayments()
 		m.log.Info("[daemon] Wallet locked", "reason", "requested")
+		return m.status(s), nil
+	case rpc.MethodWalletLockStaking:
+		s.LockStaking()
+		m.log.Info("[daemon] Wallet staking locked", "reason", "requested")
 		return m.status(s), nil
 	case rpc.MethodWalletAddresses:
 		offset, limit := p.Page()

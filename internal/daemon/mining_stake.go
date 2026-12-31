@@ -42,6 +42,20 @@ type stakeDeposit struct {
 	source string
 }
 
+// stakedJob is a job that ends with the session that authorized its deposit. The
+// next block can be far away, and until then nothing else would replace the job.
+type stakedJob struct {
+	miningJob
+	wallet *activeWallet
+}
+
+// Refresh also asks for a new job without the session, so that the miner waits
+// and reports the reason.
+func (j stakedJob) Refresh() bool {
+	_, open := j.wallet.Staking()
+	return !open || j.miningJob.Refresh()
+}
+
 // stakingSource is a node that mines with the deposits of the local wallet.
 type stakingSource struct {
 	nodeMiningSource
@@ -69,7 +83,7 @@ func (s *stakingSource) Build() (miningJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	return j, nil
+	return stakedJob{j, s.deposit.wallet}, nil
 }
 
 // authorize keeps the deposit of the parent, or asks the wallet for one. Without

@@ -56,7 +56,9 @@ func openManaged(t *testing.T, dir string, o node.Options) *managedNode {
 		o.Rules = &rules
 	}
 	o.Consensus = &node.TestnetConsensus{BaseDifficulty: 2, DifficultyGrowthInterval: 100}
-	o.Clock = m.now
+	if o.Clock == nil {
+		o.Clock = m.now
+	}
 	n, err := node.OpenWithOptions(context.Background(), cfg, o)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +129,32 @@ func (m *managedNode) create(name, password string) string {
 	var r walletAddressesResult
 	m.call(rpc.MethodWalletAddresses, rpc.Params{}, &r)
 	return r.Addresses[0].Address
+}
+
+// peer opens another node connected to this one, with the same clock and rules. It
+// returns when this node has a peer to compare its chain with.
+func (m *managedNode) peer(dir string, rules *node.TestnetRules) *managedNode {
+	m.t.Helper()
+	b := openManaged(m.t, dir, node.Options{Rules: rules, Bootstrap: m.seed(), Clock: m.now})
+	waitFor(m.t, "peer", func() bool { return m.node.Diagnostics().Synchronized && b.node.Diagnostics().Synchronized })
+	return b
+}
+
+// alone closes the peer and waits until the node notices it.
+func (m *managedNode) alone(b *managedNode) {
+	m.t.Helper()
+	b.close()
+	waitFor(m.t, "disconnection", func() bool { d := m.node.Diagnostics(); return d.PeerCounts.Connected == 0 && !d.Synchronized })
+}
+
+// withdrawn waits for the end of a withdrawal.
+func (m *managedNode) withdrawn() (view withdrawalView) {
+	m.t.Helper()
+	waitFor(m.t, "withdrawal", func() bool {
+		view = *m.status().Withdrawal
+		return view.State != withdrawalRunning
+	})
+	return
 }
 
 func (m *managedNode) status() (r walletStatusResult) {
@@ -231,6 +259,10 @@ func TestManagedWallets(t *testing.T) {
 	m.call(rpc.MethodWalletBalance, rpc.Params{}, nil)
 	m.call(rpc.MethodWalletAddresses, rpc.Params{}, nil)
 	var r walletStatusResult
+	m.call(rpc.MethodWalletLockStaking, rpc.Params{}, &r)
+	if r.Mode != "unlocked" {
+		t.Fatal(r)
+	}
 	m.call(rpc.MethodWalletLock, rpc.Params{}, &r)
 	if r.Mode != "locked" || time.Since(start) > time.Second {
 		t.Fatal(r, time.Since(start))
@@ -305,14 +337,22 @@ func TestManagedPayments(t *testing.T) {
 	m.call(rpc.MethodGenesisStatus, rpc.Params{}, &genesis)
 	total := genesis.Available
 	m.fails(rpc.CodeInvalidAmount, rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("0.00001")})
+	// A new node does not know the height of the network yet.
+	m.fails(rpc.CodeNotSynchronized, rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("1.5")})
+	if m.status().Withdrawal != nil || m.node.Diagnostics().Mempool.Transactions != 0 {
+		t.Fatal("withdrawal without peers")
+	}
+	b := m.peer(filepath.Join(root, "b"), nil)
 	m.fails(rpc.CodeInsufficientFunds, rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("999999999")})
 	var view withdrawalView
 	m.call(rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("1.5")}, &view)
-	if view.Requested != "1.50000000" || view.Transactions != 2 {
+	if view != (withdrawalView{Requested: "1.50000000", State: "running", Transactions: 2}) {
 		t.Fatal(view)
 	}
 	m.fails(rpc.CodeWithdrawalInProgress, rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("1")})
-	waitFor(t, "withdrawal", func() bool { return m.status().Withdrawal == nil })
+	if view = m.withdrawn(); view != (withdrawalView{Requested: "1.50000000", State: "finished", Transactions: 2, Submitted: 2}) {
+		t.Fatal(view)
+	}
 	m.call(rpc.MethodGenesisStatus, rpc.Params{}, &genesis)
 	before, _ := wallet.ParseAmount(total)
 	now, _ := wallet.ParseAmount(genesis.Available)
@@ -345,7 +385,8 @@ func TestManagedPayments(t *testing.T) {
 		t.Fatal(history)
 	}
 
-	// Two plans that cannot both be paid.
+	// The payments also work without peers. These two plans cannot both be paid.
+	m.alone(b)
 	var plan, conflict walletPlanResult
 	m.call(rpc.MethodWalletPrepare, pay("1"), &plan)
 	m.call(rpc.MethodWalletPrepare, pay("1.2"), &conflict)
@@ -380,8 +421,7 @@ func TestManagedPayments(t *testing.T) {
 	m.call(rpc.MethodWalletClose, rpc.Params{}, nil)
 	m.call(rpc.MethodWalletOpen, rpc.Params{Name: pointer("main"), Password: rpc.Secret("password")}, nil)
 	m.fails(rpc.CodePlanNotFound, rpc.MethodWalletSend, rpc.Params{PlanID: &plan.PlanID})
-	b := openManaged(t, filepath.Join(root, "b"), node.Options{Bootstrap: m.seed()})
-	b.clock.Store(m.now())
+	b = m.peer(filepath.Join(root, "b"), nil)
 	waitFor(t, "relay", func() bool {
 		m.call(rpc.MethodWalletPending, rpc.Params{}, &history)
 		return len(history.Records) == 1 && *history.Records[0].Relayed && b.node.Diagnostics().Mempool.Transactions == 1
@@ -406,6 +446,42 @@ func TestManagedPayments(t *testing.T) {
 	}
 }
 
+// A withdrawal must not continue on a node that no longer follows the network.
+func TestInterruptedWithdrawal(t *testing.T) {
+	previous := withdrawInterval
+	t.Cleanup(func() { withdrawInterval = previous })
+	// Longer than the second that separates two withdrawals.
+	withdrawInterval = 100 * time.Millisecond
+	root := t.TempDir()
+	m := openManaged(t, filepath.Join(root, "a"), node.Options{})
+	m.create("main", "password")
+	b := m.peer(filepath.Join(root, "b"), nil)
+	m.call(rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("30")}, nil)
+	waitFor(t, "first transaction", func() bool { return m.status().Withdrawal.Submitted != 0 })
+	m.alone(b)
+	view := m.withdrawn()
+	if view.State != "stopped" || view.Error != "not_synchronized" || view.Submitted < 1 || view.Submitted >= view.Transactions || view.Transactions != 30 {
+		t.Fatal(view)
+	}
+	if n := m.node.Diagnostics().Mempool.Transactions; n != view.Submitted {
+		t.Fatal("wrong number of transactions", n, view)
+	}
+	m.fails(rpc.CodeNotSynchronized, rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("1")})
+	if again := m.status().Withdrawal; *again != view {
+		t.Fatal("result lost", again)
+	}
+	// The next withdrawal replaces the result.
+	m.peer(filepath.Join(root, "b"), nil)
+	m.call(rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("1")}, nil)
+	if view = m.withdrawn(); view != (withdrawalView{Requested: "1.00000000", State: "finished", Transactions: 1, Submitted: 1}) {
+		t.Fatal(view)
+	}
+	m.call(rpc.MethodWalletClose, rpc.Params{}, nil)
+	if m.status().Withdrawal != nil {
+		t.Fatal("result of a closed wallet")
+	}
+}
+
 func TestStakingSource(t *testing.T) {
 	rules, err := node.DefaultTestnetRules()
 	if err != nil {
@@ -415,15 +491,16 @@ func TestStakingSource(t *testing.T) {
 	root := t.TempDir()
 	m := openManaged(t, filepath.Join(root, "a"), node.Options{Rules: &rules})
 	address := m.create("main", "password")
+	m.peer(filepath.Join(root, "b"), &rules)
 	m.call(rpc.MethodGenesisWithdraw, rpc.Params{Amount: pointer("6")}, nil)
-	waitFor(t, "withdrawal", func() bool { return m.status().Withdrawal == nil })
+	if view := m.withdrawn(); view.State != withdrawalFinished {
+		t.Fatal(view)
+	}
 	unlock := rpc.Params{Password: rpc.Secret("password"), Seconds: pointer(uint64(3600)), Address: &address}
 	m.fails(rpc.CodeUnavailable, rpc.MethodWalletUnlockStaking, unlock)
 	source := m.openMiner(address)
 	m.mine(source)
-	b := openManaged(t, filepath.Join(root, "b"), node.Options{Rules: &rules, Bootstrap: m.seed()})
-	b.clock.Store(m.now())
-	waitFor(t, "peer", source.Ready)
+	waitFor(t, "next block", source.Ready)
 
 	waits := func(want string) {
 		t.Helper()
@@ -457,7 +534,26 @@ func TestStakingSource(t *testing.T) {
 	m.call(rpc.MethodWalletUnlock, rpc.Params{Password: unlock.Password, Seconds: pointer(uint64(1))}, nil)
 	waitFor(t, "expiry", func() bool { return m.status().Mode == "staking-only" })
 	m.mine(source)
-	m.call(rpc.MethodWalletLock, rpc.Params{}, nil)
+	// Neither does locking the wallet, which is locked for everything else.
+	m.call(rpc.MethodWalletUnlock, rpc.Params{Password: unlock.Password, Seconds: pointer(uint64(3600))}, nil)
+	m.call(rpc.MethodWalletLock, rpc.Params{}, &r)
+	if r.Mode != "staking-only" || !r.Staking {
+		t.Fatal(r)
+	}
+	m.fails(rpc.CodeWalletLocked, rpc.MethodWalletNewAddress, rpc.Params{})
+	m.fails(rpc.CodeWalletLocked, rpc.MethodWalletPrepare, rpc.Params{Payments: []rpc.Payment{{Address: other, Amount: "1"}}})
+	m.mine(source)
+	// Only the staking session decides, and its end also discards the job.
+	m.call(rpc.MethodWalletUnlock, rpc.Params{Password: unlock.Password, Seconds: pointer(uint64(3600))}, nil)
+	waitFor(t, "next block", source.Ready)
+	job, err := source.Build()
+	if err != nil || job.Refresh() {
+		t.Fatal("job not ready", err)
+	}
+	m.call(rpc.MethodWalletLockStaking, rpc.Params{}, &r)
+	if r.Mode != "unlocked" || r.Staking || !job.Refresh() {
+		t.Fatal(r)
+	}
 	waits(stakeWalletLocked)
 	source.Observe(stakeWalletLocked)
 	var mining miningStatusResult

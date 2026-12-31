@@ -81,7 +81,7 @@ func walletConfig(n *node.Node, logger *slog.Logger) (wallet.Config, uint64, err
 	if err != nil {
 		return wallet.Config{}, 0, err
 	}
-	synchronized := func() bool { return nodeSynchronized(n.Diagnostics()) }
+	synchronized := func() bool { return n.Diagnostics().Synchronized }
 	return wallet.Config{Network: tip.Network, Backend: backend, Synchronized: synchronized, Logger: logger}, tip.Height, nil
 }
 

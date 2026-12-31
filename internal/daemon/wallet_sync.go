@@ -49,18 +49,6 @@ func walletReady(d node.Diagnostics) bool {
 	return true
 }
 
-// nodeSynchronized reports whether a node has the current chain, as far as its
-// peers know.
-func nodeSynchronized(d node.Diagnostics) bool {
-	switch d.State {
-	case stateSynced:
-		return true
-	case stateSyncingHeaders, stateSyncingBlocks:
-		return d.PeerCounts.Connected != 0 && walletReady(d)
-	}
-	return false
-}
-
 // synchronize keeps the history up to date, so that no query has to do it. It
 // scans again when the tip, the mempool or the addresses change.
 func (m *walletManager) synchronize(s *activeWallet) {

@@ -561,12 +561,8 @@ func failureCode(err error, other string) string {
 
 // walletFailureCode uses the codes of RPC for the errors that both have.
 func walletFailureCode(err error) string {
-	var public *rpc.Error
-	switch err := walletRPCError(err); {
-	case errors.Is(err, rpc.ErrUnavailable):
-		return "wallet_unavailable"
-	case errors.As(err, &public):
-		return public.Code
+	if code := walletErrorCode(err); code != rpc.CodeUnavailable {
+		return code
 	}
 	return "wallet_unavailable"
 }

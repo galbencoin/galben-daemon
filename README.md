@@ -322,6 +322,25 @@ The server timeout is 3 seconds without a wallet and 30 seconds with a
 wallet, for all methods on that socket. The CLI defaults to 8 seconds.
 The wallet file limit is 128 MiB.
 
+### Synchronization state
+
+`Synchronized` in `status` reports whether the node has the current chain. Use it to
+tell the user whether the node is up to date, and `State` only as a detail. The state
+alternates between `Synced` and `SyncingBlocks` in normal operation, because a new
+block can arrive before its activation time.
+
+It is true with at least one compatible peer connected, if one of these conditions
+holds:
+
+- `State` is `Synced`.
+- `State` is `SyncingHeaders` or `SyncingBlocks`, and no peer announces a height more
+  than 2 blocks above the local one.
+- The only obstacle is a tip that the node cannot verify, and it no longer pauses
+  mining because its 2 minutes are over.
+
+While it is true, `Percent` is 100, and `BlocksPerSecond` and `RemainingSeconds` are
+null.
+
 ### Wallets managed by RPC
 
 With `--wallet --rpc-auto` and without `--wallet-file`, a client with the `spend`
@@ -331,8 +350,12 @@ token creates, restores, opens and closes the wallets. Each one is a file
 
 - A wallet opens locked. Opening the one that is already open only checks the
   password and ends its full session.
-- `wallet.lock` never waits for another operation, and it also ends a staking
-  session. The operations that change the wallet run one at a time.
+- `wallet.lock` ends the normal session and keeps a staking one, so mining
+  continues. The mode is then `staking-only`, which cannot pay or create addresses.
+  `wallet.lock_staking` ends only the staking session. Closing the wallet or
+  changing its password ends both.
+- Neither lock waits for another operation. The operations that change the wallet
+  run one at a time.
 - `wallet.restore` searches the used addresses if the node is synchronized. If not,
   `DiscoveryPending` stays true. Call `wallet.discover` later, which needs the
   password.
@@ -371,9 +394,23 @@ avoids remainders below 0.0001 GLB, which nobody could withdraw later. It sends 
 transaction per second in the background, because the network accepts only one per
 second and recipient. Each one expires after 24 blocks.
 
-It works with a locked wallet, because withdrawals have no signature or fee.
-`Withdrawal` in `wallet.status` shows the progress. Closing the wallet or the daemon
-cancels what has not been sent yet.
+It works with a locked wallet, because withdrawals have no signature or fee. The node
+must be synchronized. The expiry depends on the local height, so on a node that is
+behind, the network could consider the transactions already expired. Otherwise the
+method returns `not_synchronized`, also on an isolated node without peers.
+
+`Withdrawal` in `wallet.status` shows the progress, and keeps the result until the
+next withdrawal or until the wallet closes:
+
+| `State` | Meaning |
+| --- | --- |
+| `running` | It is sending transactions. Another withdrawal returns `withdrawal_in_progress`. |
+| `finished` | It has sent all of them. Their confirmation is in `wallet.history`. |
+| `stopped` | It has given up after 30 consecutive failures, or because nothing else can be withdrawn. `Error` contains the code, such as `not_synchronized` or `insufficient_funds`, and `Submitted` what was sent before. |
+
+The node must also stay synchronized. If it loses its peers, the withdrawal waits and
+stops after about 30 seconds. Closing the wallet or the daemon cancels what has not
+been sent yet.
 
 ### Open and close a local wallet
 
@@ -1062,8 +1099,10 @@ password, a duration of up to 30 days and the source address:
 
 The session can only sign deposits for the local miner. The daemon fixes the
 producer, the largest amount that a block can need and the fee. It is independent of
-the normal session, so unlocking the wallet for a payment does not stop mining. The
-deposit is signed once per parent block and used again for every candidate on it.
+the normal session, so unlocking the wallet for a payment, or locking it afterwards,
+does not stop mining. The deposit is signed once per parent block and used again for
+every candidate on it. `wallet.lock_staking` ends the session and discards the current
+job. The `wallet-lock` signal or event ends both sessions.
 
 While there is no deposit, mining waits. `mining.status` shows the reason in
 `Waiting`, and the log reports it once as a warning:

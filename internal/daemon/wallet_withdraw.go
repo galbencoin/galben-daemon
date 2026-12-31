@@ -13,12 +13,12 @@ import (
 	"galben.org/wallet"
 )
 
-// The network accepts one withdrawal per second and recipient. After this number
-// of consecutive failures, the daemon gives up.
-const (
-	withdrawInterval = time.Second
-	withdrawAttempts = 30
-)
+// The daemon gives up after this number of consecutive failures.
+const withdrawAttempts = 30
+
+// withdrawInterval separates two attempts. The network accepts one withdrawal per
+// second and recipient. It is a variable so that tests can give up sooner.
+var withdrawInterval = time.Second
 
 // genesisStatusResult is the result of genesis.status. Available can be
 // withdrawn now, and Pending is already in the mempool.
@@ -27,12 +27,28 @@ type genesisStatusResult struct {
 	Available, Pending, Minimum string
 }
 
-// withdrawalView describes the withdrawal in progress: the amount, and how many
-// transactions it needs and has already sent.
+// States of a withdrawal. A finished one has sent every transaction, although
+// they may not be confirmed yet. A stopped one has given up.
+const (
+	withdrawalRunning  = "running"
+	withdrawalFinished = "finished"
+	withdrawalStopped  = "stopped"
+)
+
+// withdrawalView describes the last withdrawal of the open wallet: the amount,
+// and how many transactions it needs and has already sent. Error is the RPC code
+// of the reason if it has stopped.
 type withdrawalView struct {
 	Requested               string
+	State                   string
 	Transactions, Submitted int
+	Error                   string
 }
+
+// errNotSynchronized refuses a withdrawal whose expiry would be wrong. It is
+// close to the local height, so on a node that is behind the network it may have
+// already passed.
+var errNotSynchronized = rpc.NewError(rpc.CodeNotSynchronized)
 
 // reserve is what can still be withdrawn from one genesis issuance.
 type reserve struct {
@@ -218,62 +234,80 @@ func (m *walletManager) withdraw(ctx context.Context, text string, s *activeWall
 	if !api.ValidPayment(amount) {
 		return nil, wallet.ErrAmount
 	}
-	if s.withdrawal.Load() != nil {
+	if !m.node.Diagnostics().Synchronized {
+		return nil, errNotSynchronized
+	}
+	if last := s.withdrawal.Load(); last != nil && last.State == withdrawalRunning {
 		return nil, rpc.NewError(rpc.CodeWithdrawalInProgress)
 	}
 	parts, err := m.planWithdrawal(ctx, s, amount.Units())
 	if err != nil {
 		return nil, err
 	}
-	view := withdrawalView{Requested: amount.String(), Transactions: len(parts)}
+	view := withdrawalView{Requested: amount.String(), State: withdrawalRunning, Transactions: len(parts)}
 	s.withdrawal.Store(&view)
 	m.log.Info("[daemon] Genesis withdrawal started", "transactions", len(parts))
-	s.tasks.Go(func() {
-		defer s.withdrawal.Store(nil)
-		m.runWithdrawal(s, amount.Units(), parts)
-	})
+	s.tasks.Go(func() { m.runWithdrawal(s, view, amount.Units(), parts) })
 	return view, nil
 }
 
-// runWithdrawal sends the parts one by one. What is left is lost if the wallet
-// closes, but nothing is sent twice.
-func (m *walletManager) runWithdrawal(s *activeWallet, left *big.Int, parts []withdrawalPart) {
-	submitted, failures := 0, 0
+// runWithdrawal sends the parts one by one and publishes the progress. The result
+// stays until the next withdrawal. What is left is lost if the wallet closes, but
+// nothing is sent twice.
+func (m *walletManager) runWithdrawal(s *activeWallet, view withdrawalView, left *big.Int, parts []withdrawalPart) {
+	publish := func(state, code string) {
+		view.State, view.Error, view.Transactions = state, code, view.Submitted+len(parts)
+		last := view
+		s.withdrawal.Store(&last)
+	}
+	failures := 0
 	for len(parts) != 0 {
-		err := m.submitWithdrawal(s, parts[0])
+		cause := m.submitWithdrawal(s, parts[0])
+		if s.ctx.Err() != nil {
+			return
+		}
 		switch {
-		case err == nil:
-			submitted++
+		case cause == nil:
+			view.Submitted++
 			failures = 0
 			left.Sub(left, parts[0].amount.Units())
 			parts = parts[1:]
-		case s.ctx.Err() != nil:
-			return
-		case errors.Is(err, wallet.ErrFunds), errors.Is(err, wallet.ErrRejected):
+		case errors.Is(cause, wallet.ErrFunds), errors.Is(cause, wallet.ErrRejected):
 			// Another withdrawal from the same issuance was faster.
 			failures++
-			if parts, err = m.planWithdrawal(s.ctx, s, left); err != nil {
-				failures = withdrawAttempts
+			if next, err := m.planWithdrawal(s.ctx, s, left); err != nil {
+				cause, failures = err, withdrawAttempts
+			} else {
+				parts = next
 			}
-		case errors.Is(err, wallet.ErrTimestamp), errors.Is(err, wallet.ErrBackend):
+		case errors.Is(cause, wallet.ErrTimestamp), errors.Is(cause, wallet.ErrBackend), errors.Is(cause, errNotSynchronized):
 			failures++
 		default:
 			failures = withdrawAttempts
 		}
 		if failures >= withdrawAttempts {
-			m.log.Warn("[daemon] Genesis withdrawal stopped", "submitted", submitted, "reason", walletReason(err))
+			code := walletErrorCode(cause)
+			m.log.Warn("[daemon] Genesis withdrawal stopped", "submitted", view.Submitted, "code", code)
+			publish(withdrawalStopped, code)
 			return
 		}
-		s.withdrawal.Store(&withdrawalView{s.withdrawal.Load().Requested, submitted + len(parts), submitted})
-		if len(parts) != 0 && !s.wait(withdrawInterval) {
+		if len(parts) == 0 {
+			break
+		}
+		publish(withdrawalRunning, "")
+		if !s.wait(withdrawInterval) {
 			return
 		}
 	}
-	m.log.Info("[daemon] Genesis withdrawal finished", "transactions", submitted)
+	m.log.Info("[daemon] Genesis withdrawal finished", "transactions", view.Submitted)
+	publish(withdrawalFinished, "")
 }
 
 // submitWithdrawal sends one part to the first address in use.
 func (m *walletManager) submitWithdrawal(s *activeWallet, part withdrawalPart) error {
+	if !m.node.Diagnostics().Synchronized {
+		return errNotSynchronized
+	}
 	b, err := m.node.WalletBackend()
 	if err != nil {
 		return wallet.ErrBackend
