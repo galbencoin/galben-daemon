@@ -75,14 +75,14 @@ func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestH
 			return nil, err
 		}
 		switch method {
-		case "mining.status":
+		case rpc.MethodMiningStatus:
 			return struct{ Enabled bool }{a.modes.Mining}, nil
-		case "wallet.status", "wallet.addresses", "wallet.balance", "wallet.history", "wallet.pending":
+		case rpc.MethodWalletStatus, rpc.MethodWalletAddresses, rpc.MethodWalletBalance, rpc.MethodWalletHistory, rpc.MethodWalletPending:
 			if err := rpc.ValidateParams(method, req.Params); err != nil {
 				return nil, err
 			}
 			if w == nil {
-				if method == "wallet.status" {
+				if method == rpc.MethodWalletStatus {
 					return struct{ Enabled bool }{false}, nil
 				}
 				return nil, rpc.ErrUnavailable
@@ -96,14 +96,14 @@ func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestH
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if method == "wallet.status" {
+			if method == rpc.MethodWalletStatus {
 				return struct {
 					Enabled bool
 					Mode    string
 				}{true, walletMode(w.Mode())}, ctx.Err()
 			}
 			offset, limit := req.Params.Page()
-			if method == "wallet.addresses" {
+			if method == rpc.MethodWalletAddresses {
 				return walletAddresses(ctx, w, offset, limit)
 			}
 			if !a.config.TxIndex || !a.config.AddressIndex {
@@ -152,18 +152,18 @@ func rpcRequestHandler(a arguments, n *node.Node, w *wallet.Wallet) rpc.RequestH
 			d.Progress.Error = "synchronization error"
 		}
 		switch method {
-		case "status":
+		case rpc.MethodStatus:
 			return d, nil
-		case "peers":
+		case rpc.MethodPeers:
 			return d.Peers, nil
-		case "sync":
+		case rpc.MethodSync:
 			return d.Progress, nil
-		case "blockchain.info":
+		case rpc.MethodBlockchainInfo:
 			return struct {
 				Network, ChainID, Genesis, Tip string
 				Height                         uint64
 			}{d.Network, d.ChainID, d.Genesis, d.Tip, d.Height}, nil
-		case "mempool.info":
+		case rpc.MethodMempoolInfo:
 			return d.Mempool, nil
 		default:
 			return nil, rpc.ErrUnavailable

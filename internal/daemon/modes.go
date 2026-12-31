@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"flag"
+	"fmt"
 	"galben.org/node"
+	"galben.org/rpc"
 	"strconv"
 )
 
@@ -57,7 +59,7 @@ func (m *modeOptions) register(f *flag.FlagSet) {
 	f.BoolVar(&m.walletControlSignals, "wallet-control-signals", false, "Enable local SIGUSR1 lock and SIGUSR2 authenticated temporary unlock")
 	f.StringVar(&m.walletAddress, "wallet-address", "", "Owned address for balance (empty means all)")
 	f.IntVar(&m.walletHistoryOffset, "wallet-history-offset", 0, "History or pending page offset")
-	f.IntVar(&m.walletHistoryLimit, "wallet-history-limit", 100, "History or pending page size (1-1000)")
+	f.IntVar(&m.walletHistoryLimit, "wallet-history-limit", rpc.DefaultPageLimit, fmt.Sprintf("History or pending page size (1-%d)", rpc.MaxPageLimit))
 	f.StringVar(&m.walletStakeRequestFile, "wallet-stake-request-file", "", "Private stake authorization request JSON")
 	f.StringVar(&m.walletStakeOutputFile, "wallet-stake-output-file", "", "New private signed stake transaction file")
 	f.StringVar(&m.walletStakePolicyFile, "wallet-stake-policy-file", "", "Optional private staking-only policy JSON")
@@ -163,8 +165,8 @@ func (m modeOptions) validate(f *flag.FlagSet) error {
 		return modeError("Wallet address requires wallet action balance")
 	case historyQuery && m.walletAction != "history" && m.walletAction != "pending":
 		return modeError("Wallet pagination requires wallet action history or pending")
-	case m.walletHistoryOffset < 0 || m.walletHistoryLimit < 1 || m.walletHistoryLimit > 1000:
-		return modeError("Wallet page offset must be nonnegative and limit must be between 1 and 1000")
+	case m.walletHistoryOffset < 0 || m.walletHistoryLimit < 1 || m.walletHistoryLimit > rpc.MaxPageLimit:
+		return modeError(fmt.Sprintf("Wallet page offset must be nonnegative and limit must be between 1 and %d", rpc.MaxPageLimit))
 	case stakeOption && m.walletAction != "stake-authorize":
 		return modeError("Stake files require wallet action stake-authorize")
 	case m.Wallet && m.walletAction == "stake-authorize" && (m.walletStakeRequestFile == "" || m.walletStakeOutputFile == ""):

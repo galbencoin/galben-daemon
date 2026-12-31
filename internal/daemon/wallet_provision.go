@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"galben.org/node"
+	api "galben.org/node/walletapi"
 	"galben.org/wallet"
 )
 
@@ -115,40 +116,9 @@ func checkDistinctWalletFiles(paths []string) error {
 // it atomically without replacement, and synchronize it and its directory.
 // If publication succeeds but a subsequent step fails, retain the phrase.
 func saveWalletRecovery(path, phrase string) (bool, error) {
-	return savePrivateWalletOutput(path, ".galbend-recovery-*", func(f *os.File) error { _, err := f.WriteString(phrase); return err })
-}
-
-// savePrivateWalletOutput writes a new private file without replacing an
-// existing one. It returns true once the file is visible, even if a later
-// step fails.
-func savePrivateWalletOutput(path, pattern string, write func(*os.File) error) (bool, error) {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(f.Name())
-	if err = write(f); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return false, err
-	}
-	if closeErr != nil {
-		return false, closeErr
-	}
-	// The link publishes the complete file and fails if the destination
-	// exists.
-	if err := os.Link(f.Name(), path); err != nil {
-		return false, err
-	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return true, err
-	}
-	defer parent.Close()
-	return true, parent.Sync()
+	data := []byte(phrase)
+	defer clear(data)
+	return api.PublishFile(path, ".galbend-recovery-", data, false)
 }
 
 // provisionLocalWallet creates a wallet for the network of the running node.

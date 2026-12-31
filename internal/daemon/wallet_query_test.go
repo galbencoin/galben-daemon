@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	api "galben.org/node/walletapi"
 	"galben.org/wallet"
 )
 
@@ -101,16 +102,13 @@ func TestWalletStakeFiles(t *testing.T) {
 	if err := os.Chmod(m.walletStakeRequestFile, 0600); err != nil {
 		t.Fatal(err)
 	}
-	write := func(text string) func(*os.File) error {
-		return func(f *os.File) error { _, err := f.WriteString(text); return err }
-	}
-	if saved, err := savePrivateWalletOutput(m.walletStakeOutputFile, ".test-*", write("signed")); !saved || err != nil {
+	if saved, err := api.PublishFile(m.walletStakeOutputFile, ".test-", []byte("signed"), false); !saved || err != nil {
 		t.Fatal(saved, err)
 	}
 	if err := checkWalletStakeFiles(m); !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
 	}
-	if saved, err := savePrivateWalletOutput(m.walletStakeOutputFile, ".test-*", write("replacement")); saved || !errors.Is(err, os.ErrExist) {
+	if saved, err := api.PublishFile(m.walletStakeOutputFile, ".test-", []byte("replacement"), false); saved || !errors.Is(err, os.ErrExist) {
 		t.Fatal(saved, err)
 	}
 	raw, err := os.ReadFile(m.walletStakeOutputFile)

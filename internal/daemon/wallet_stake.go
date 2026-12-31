@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"strings"
 	"time"
 
 	api "galben.org/node/walletapi"
+	"galben.org/rpc"
 	"galben.org/wallet"
 )
 
@@ -62,34 +62,23 @@ func readStakeJSON(path string, result any) error {
 	defer clear(raw)
 	// Reject duplicate fields (including case aliases) before typed decoding.
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
-		return wallet.ErrInvalid
-	}
 	seen := make(map[string]bool)
-	for dec.More() {
-		key, err := dec.Token()
-		name, ok := key.(string)
+	err = rpc.DecodeObject(dec, func(name string) error {
 		name = strings.ToLower(name)
-		if err != nil || !ok || seen[name] {
+		if seen[name] {
 			return wallet.ErrInvalid
 		}
 		seen[name] = true
 		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return wallet.ErrInvalid
-		}
-	}
-	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return dec.Decode(&value)
+	})
+	if err != nil {
 		return wallet.ErrInvalid
 	}
 	// The fields are unique, so decode the same bytes into the final type.
 	dec = json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(result); err != nil {
-		return wallet.ErrInvalid
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
 		return wallet.ErrInvalid
 	}
 	return nil
@@ -237,8 +226,5 @@ func authorizeWalletStake(ctx context.Context, w *wallet.Wallet, b api.Backend, 
 	if err := stableWalletTip(ctx, b, tip); err != nil {
 		return false, err
 	}
-	return savePrivateWalletOutput(m.walletStakeOutputFile, ".galbend-stake-*", func(f *os.File) error {
-		_, err := f.Write(raw)
-		return err
-	})
+	return api.PublishFile(m.walletStakeOutputFile, ".galbend-stake-", raw, false)
 }

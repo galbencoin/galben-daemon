@@ -7,6 +7,7 @@ import (
 	"io"
 
 	api "galben.org/node/walletapi"
+	"galben.org/rpc"
 	"galben.org/wallet"
 )
 
@@ -128,7 +129,7 @@ func walletAddresses(ctx context.Context, w *wallet.Wallet, offset, limit int) (
 	if err := ctx.Err(); err != nil {
 		return walletAddressesResult{}, err
 	}
-	if offset < 0 || limit < 1 || limit > 1000 {
+	if offset < 0 || limit < 1 || limit > rpc.MaxPageLimit {
 		return walletAddressesResult{}, wallet.ErrInvalid
 	}
 	entries := w.Addresses()

@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,14 +30,20 @@ func privateWalletFile(path string) (os.FileInfo, error) {
 	if runtime.GOOS == "windows" {
 		return nil, errWalletPlatform
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
+	info, err := api.StatPrivateFile(path)
+	return info, walletFileError(err)
+}
+
+// walletFileError replaces the errors of private files with those of the
+// wallet.
+func walletFileError(err error) error {
+	switch {
+	case errors.Is(err, api.ErrPrivateFile):
+		return errWalletPermissions
+	case errors.Is(err, api.ErrPrivateFileSize):
+		return wallet.ErrInvalid
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return nil, errWalletPermissions
-	}
-	return info, nil
+	return err
 }
 
 // readWalletPassword reads the password file. It must not be the wallet
@@ -50,31 +55,18 @@ func readWalletPassword(path string, walletInfo os.FileInfo) ([]byte, error) {
 // readWalletInput reads a complete private file, up to limit bytes. The
 // caller must clear the result.
 func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, error) {
-	info, err := privateWalletFile(path)
-	if err != nil {
-		return nil, err
+	if runtime.GOOS == "windows" {
+		return nil, errWalletPlatform
 	}
-	if (forbidden != nil && os.SameFile(info, forbidden)) || info.Size() < 1 || info.Size() > int64(limit) {
+	data, info, err := api.ReadPrivateFile(path, 1, limit)
+	if err != nil {
+		return nil, walletFileError(err)
+	}
+	if forbidden != nil && os.SameFile(info, forbidden) {
+		clear(data)
 		return nil, wallet.ErrInvalid
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() ||
-		opened.Mode().Perm()&0077 != 0 {
-		return nil, errWalletPermissions
-	}
-	// The extra byte detects a file that has grown.
-	password := make([]byte, limit+1)
-	n, err := io.ReadFull(f, password)
-	if err != io.ErrUnexpectedEOF || n == 0 || n > limit {
-		clear(password)
-		return nil, wallet.ErrInvalid
-	}
-	return password[:n], nil
+	return data, nil
 }
 
 // openLocalWallet opens a wallet that uses the ledger of the running node.
