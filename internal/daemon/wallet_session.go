@@ -61,7 +61,11 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 	var signals <-chan os.Signal
 	stopSignals := func() {}
 	if m.walletControlSignals {
-		signals, stopSignals = subscribeWalletSignals()
+		var err error
+		if signals, stopSignals, err = subscribeWalletSignals(); err != nil {
+			w.Lock()
+			return nil, err
+		}
 		log.Info("[daemon] Wallet control ready")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

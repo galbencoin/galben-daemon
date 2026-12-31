@@ -9,10 +9,10 @@ import (
 	"math"
 	"math/big"
 	"os"
-	"syscall"
 	"time"
 
 	"galben.org/daemon/internal/mineripc"
+	"galben.org/daemon/internal/oserr"
 )
 
 // miningStatusInterval separates two summaries at the info level.
@@ -98,7 +98,7 @@ func minerCause(err error) string {
 		return "internal_failure"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
-	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.EPIPE):
+	case errors.Is(err, io.ErrUnexpectedEOF), oserr.BrokenPipe(err):
 		return "unexpected_exit"
 	case errors.Is(err, os.ErrNotExist):
 		return "executable_not_found"

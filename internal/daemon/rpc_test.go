@@ -14,9 +14,6 @@ import (
 
 func rpcTestFiles(t *testing.T) (string, string, map[string]string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket permissions required")
-	}
 	dir, err := os.MkdirTemp("", "galben-rpc-")
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +24,10 @@ func rpcTestFiles(t *testing.T) (string, string, map[string]string) {
 	file := filepath.Join(dir, "credentials")
 	if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		// The name of the directory is unique, so the pipe reuses it.
+		return `\\.\pipe\` + filepath.Base(dir), file, tokens
 	}
 	return filepath.Join(dir, "rpc.sock"), file, tokens
 }
@@ -64,7 +65,7 @@ func TestRPCConfiguration(t *testing.T) {
 	if code := Run(context.Background(), append(args, "--log-file", file), &out, &log); code != ExitOperational {
 		t.Fatal(code, log.String())
 	}
-	if err := os.Chmod(file, 0644); err != nil {
+	if err := chmod(file, 0644); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()

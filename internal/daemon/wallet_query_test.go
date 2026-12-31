@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -56,9 +55,6 @@ func TestWalletQueryConfiguration(t *testing.T) {
 }
 
 func TestWalletStakeFiles(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	m := modeOptions{walletFile: filepath.Join(dir, "wallet"), walletPasswordFile: filepath.Join(dir, "password"), walletStakeRequestFile: filepath.Join(dir, "request"), walletStakeOutputFile: filepath.Join(dir, "output")}
 	for _, path := range []string{m.walletFile, m.walletPasswordFile, m.walletStakeRequestFile} {
@@ -93,13 +89,13 @@ func TestWalletStakeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.walletStakePolicyFile = ""
-	if err := os.Chmod(m.walletStakeRequestFile, 0644); err != nil {
+	if err := chmod(m.walletStakeRequestFile, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkWalletStakeFiles(m); !errors.Is(err, errWalletPermissions) {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(m.walletStakeRequestFile, 0600); err != nil {
+	if err := chmod(m.walletStakeRequestFile, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if saved, err := api.PublishFile(m.walletStakeOutputFile, ".test-", []byte("signed"), false); !saved || err != nil {

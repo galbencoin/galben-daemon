@@ -6,10 +6,12 @@ require (
 	galben.org/node v1.0.2-0.20261231125721-025137ee6462
 	galben.org/rpc v1.0.1-0.20261231124614-a1b044023c10
 	galben.org/wallet v1.0.1-0.20261231125740-7c269e4872f8
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/gofrs/flock v0.13.2
 	github.com/ipfs/go-log/v2 v2.9.2
 	github.com/libp2p/go-libp2p v0.55.0
 	go.uber.org/zap v1.28.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -165,7 +167,6 @@ require (
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261221175618-fabedb13fb02 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

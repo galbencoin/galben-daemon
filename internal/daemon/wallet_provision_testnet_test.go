@@ -21,9 +21,6 @@ import (
 )
 
 func TestLocalWalletProvision(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "node")
 	_, cfg := walletNodeArgs(t, dataDir)
@@ -80,7 +77,7 @@ func TestLocalWalletProvision(t *testing.T) {
 	}
 	defer clear(recovery)
 	for _, path := range []string{createdPath, recoveryPath} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 			t.Fatal("unsafe output permissions")
 		}
 	}

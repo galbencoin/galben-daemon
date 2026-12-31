@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -35,12 +34,6 @@ func TestWalletConfiguration(t *testing.T) {
 }
 
 func TestWalletPasswordFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		if _, err := privateWalletFile("unused"); !errors.Is(err, errWalletPlatform) {
-			t.Fatal("unverified ACLs accepted")
-		}
-		return
-	}
 	dir := t.TempDir()
 	walletFile := filepath.Join(dir, "wallet")
 	passwordFile := filepath.Join(dir, "password")
@@ -66,7 +59,7 @@ func TestWalletPasswordFile(t *testing.T) {
 			if err := os.WriteFile(passwordFile, tc.data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(passwordFile, tc.mode); err != nil {
+			if err := chmod(passwordFile, tc.mode); err != nil {
 				t.Fatal(err)
 			}
 			got, err := readWalletPassword(passwordFile, info)
@@ -82,13 +75,13 @@ func TestWalletPasswordFile(t *testing.T) {
 	if _, err := privateWalletFile(dir); !errors.Is(err, errWalletPermissions) {
 		t.Fatal("directory accepted")
 	}
-	if err := os.Chmod(walletFile, 0644); err != nil {
+	if err := chmod(walletFile, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := privateWalletFile(walletFile); !errors.Is(err, errWalletPermissions) {
 		t.Fatal("public wallet file accepted")
 	}
-	if err := os.Chmod(walletFile, 0600); err != nil {
+	if err := chmod(walletFile, 0600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link")
@@ -127,16 +120,13 @@ func TestWalletLogConflict(t *testing.T) {
 }
 
 func TestWalletLockValidation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	m := modeOptions{walletFile: filepath.Join(dir, "wallet"), walletPasswordFile: filepath.Join(dir, "pass")}
 	lock := m.walletFile + ".lock"
 	if err := os.WriteFile(lock, []byte("marker"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(lock, 0644); err != nil {
+	if err := chmod(lock, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := openWallet(m, wallet.Config{}); !errors.Is(err, errWalletPermissions) {

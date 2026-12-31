@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"galben.org/daemon/internal/oserr"
+	api "galben.org/node/walletapi"
 )
 
 // Errors with a text that is safe to show.
@@ -19,7 +21,7 @@ var errRecordSize = errors.New("record exceeds the log size limit")
 // FileReason returns a fixed description of a file error, without any path.
 func FileReason(err error) string {
 	switch {
-	case errors.Is(err, syscall.ENOSPC):
+	case oserr.NoSpace(err):
 		return "no space left on device"
 	case errors.Is(err, os.ErrPermission):
 		return "permission denied"
@@ -90,13 +92,13 @@ func openRotating(path string, limit int64, count int) (*rotatingFile, error) {
 
 // open creates the file, or opens an existing private one to append to it.
 func (r *rotatingFile) open() error {
-	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := api.CreatePrivateFile(r.path)
 	if errors.Is(err, os.ErrExist) {
 		info, err := os.Lstat(r.path)
 		if err != nil {
 			return err
 		}
-		if !privateFile(info) {
+		if !privateFile(r.path, info) {
 			return errUnsafeFile
 		}
 		f, err = os.OpenFile(r.path, os.O_WRONLY|os.O_APPEND, 0)
@@ -105,7 +107,7 @@ func (r *rotatingFile) open() error {
 		}
 		// Check that the file is still the one that was examined.
 		current, err := f.Stat()
-		if err != nil || !os.SameFile(info, current) || !privateFile(current) {
+		if err != nil || !os.SameFile(info, current) || !privateFile(r.path, current) {
 			f.Close()
 			return errUnsafeFile
 		}
@@ -155,7 +157,7 @@ func (r *rotatingFile) archives(rotate bool) error {
 		if err != nil {
 			return err
 		}
-		if !privateFile(info) {
+		if !privateFile(filepath.Join(dir, entry.Name()), info) {
 			return errUnsafeFile
 		}
 		indices = append(indices, i)
@@ -199,7 +201,7 @@ func (r *rotatingFile) write(p []byte) error {
 		if err != nil {
 			return err
 		}
-		if !os.SameFile(opened, current) || !privateFile(current) {
+		if !os.SameFile(opened, current) || !privateFile(r.path, current) {
 			return errUnsafeFile
 		}
 		if err := r.close(); err != nil {

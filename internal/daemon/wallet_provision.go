@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"galben.org/node"
@@ -43,9 +42,6 @@ func newWalletDestination(path string) error {
 
 // checkWalletProvisioning validates every path before creating anything.
 func checkWalletProvisioning(m modeOptions) error {
-	if runtime.GOOS == "windows" {
-		return errWalletPlatform
-	}
 	if !m.provisionsWallet() {
 		return wallet.ErrInvalid
 	}
@@ -93,7 +89,7 @@ func checkDistinctWalletFiles(paths []string) error {
 		if err != nil {
 			return err
 		}
-		name := filepath.Join(dir, filepath.Base(abs))
+		name := comparablePath(filepath.Join(dir, filepath.Base(abs)))
 		if names[name] {
 			return errWalletFileConflict
 		}
@@ -146,6 +142,9 @@ func provisionWallet(m modeOptions, cfg wallet.Config, height uint64) (*wallet.W
 		return nil, false, err
 	}
 	defer clear(password)
+	if err := createWalletLock(m.walletFile + ".lock"); err != nil {
+		return nil, false, err
+	}
 	if m.walletAction == "create-watch-only" {
 		addresses, err := readWatchAddresses(m.walletAddressesFile)
 		if err != nil {

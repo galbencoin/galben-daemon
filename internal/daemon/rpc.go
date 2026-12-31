@@ -20,14 +20,20 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 	if err := rpc.ValidateSocket(m.rpcSocket); err != nil {
 		return rpc.Credentials{}, err
 	}
-	paths := []string{m.rpcSocket, m.rpcCredentialsFile}
+	paths := []string{m.rpcCredentialsFile}
+	reserved := modeOptions{walletFile: m.rpcCredentialsFile}
+	// A named pipe is not a file, and inspecting it would open a connection.
+	if rpc.SocketIsFile {
+		paths = append(paths, m.rpcSocket)
+		reserved.walletPasswordFile = m.rpcSocket
+	}
 	if m.Wallet {
 		paths = append(paths, m.walletFile, m.walletFile+".lock", m.walletPasswordFile)
 	}
 	if err := checkDistinctWalletFiles(paths); err != nil {
 		return rpc.Credentials{}, err
 	}
-	if walletLogConflict(modeOptions{walletFile: m.rpcCredentialsFile, walletPasswordFile: m.rpcSocket}, a.logs.LogFile) {
+	if walletLogConflict(reserved, a.logs.LogFile) {
 		return rpc.Credentials{}, errors.New("RPC paths conflict with logging")
 	}
 	raw, err := readWalletInput(m.rpcCredentialsFile, nil, 4096)

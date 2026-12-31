@@ -20,17 +20,11 @@ const maxWalletPassword = 4096
 // Errors about the files that protect a wallet.
 var (
 	errWalletPermissions = errors.New("wallet and password files must be private regular files")
-	errWalletPlatform    = errors.New("wallet file permissions are not supported on this platform")
 )
 
 // The operator must keep the containing directories under their control.
 // Check the opened file identity as well as the path before reading secrets.
 func privateWalletFile(path string) (os.FileInfo, error) {
-	// Windows ACLs cannot be validated using POSIX mode bits. Fail closed
-	// until the wallet service supports checking these permissions.
-	if runtime.GOOS == "windows" {
-		return nil, errWalletPlatform
-	}
 	info, err := api.StatPrivateFile(path)
 	return info, walletFileError(err)
 }
@@ -56,9 +50,6 @@ func readWalletPassword(path string, walletInfo os.FileInfo) ([]byte, error) {
 // readWalletInput reads a complete private file, up to limit bytes. The
 // caller must clear the result.
 func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errWalletPlatform
-	}
 	data, info, err := api.ReadPrivateFile(path, 1, limit)
 	if err != nil {
 		return nil, walletFileError(err)
@@ -101,7 +92,36 @@ func openWallet(m modeOptions, cfg wallet.Config) (*wallet.Wallet, error) {
 		return nil, err
 	}
 	defer clear(password)
+	if err := createWalletLock(lock); err != nil {
+		return nil, err
+	}
 	return wallet.Open(m.walletFile, password, cfg)
+}
+
+// createWalletLock creates a missing lock as a private file. On Windows the
+// wallet library would create it with the permissions of its directory, and the
+// next check could reject it.
+func createWalletLock(path string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	f, err := api.CreatePrivateFile(path)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// comparablePath returns the form of a path that identifies its file. Windows
+// ignores the case.
+func comparablePath(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
 }
 
 // walletMode returns the public name of a mode.
@@ -133,8 +153,6 @@ func walletReason(err error) string {
 		return "wallet file size limit reached"
 	case errors.Is(err, wallet.ErrUncertain):
 		return "wallet file saved without confirmed durability; check the storage"
-	case errors.Is(err, errWalletPlatform):
-		return "wallet file permission verification is unavailable on this platform"
 	case errors.Is(err, errWalletFileConflict):
 		return errWalletFileConflict.Error()
 	case errors.Is(err, errWalletPermissions):
@@ -173,13 +191,13 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 	canonical := func(path string) string {
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			return filepath.Clean(path)
+			return comparablePath(filepath.Clean(path))
 		}
 		dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
 		if err == nil {
-			return filepath.Join(dir, filepath.Base(abs))
+			abs = filepath.Join(dir, filepath.Base(abs))
 		}
-		return abs
+		return comparablePath(abs)
 	}
 	logPath := canonical(logFile)
 	logInfo, _ := os.Stat(logFile)

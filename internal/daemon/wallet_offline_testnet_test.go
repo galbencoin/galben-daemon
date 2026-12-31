@@ -20,9 +20,6 @@ import (
 )
 
 func TestOfflineWalletLifecycle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	root := t.TempDir()
 	data := filepath.Join(root, "unused-node-data")
 	pass := filepath.Join(root, "password")
@@ -70,7 +67,7 @@ func TestOfflineWalletLifecycle(t *testing.T) {
 		t.Fatal(first)
 	}
 	for _, name := range []string{file, recovery} {
-		if info, err := os.Stat(name); err != nil || info.Mode().Perm() != 0600 {
+		if info, err := os.Stat(name); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 			t.Fatal(name, info, err)
 		}
 	}

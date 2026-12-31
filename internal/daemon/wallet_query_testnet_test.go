@@ -27,9 +27,6 @@ import (
 )
 
 func TestWalletQueriesAndStake(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	root := t.TempDir()
 	_, cfg := walletNodeArgs(t, filepath.Join(root, "node"))
 	cfg.TxIndex, cfg.AddressIndex = true, true
@@ -249,7 +246,7 @@ func TestWalletQueriesAndStake(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(m.walletStakeOutputFile)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal(info, err)
 	}
 	tx, err := api.Unmarshal(raw)
@@ -333,9 +330,6 @@ func TestWalletQueriesAndStake(t *testing.T) {
 }
 
 func TestWalletQueryMissingIndexAndCLI(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "node")
 	_, cfg := walletNodeArgs(t, dir)

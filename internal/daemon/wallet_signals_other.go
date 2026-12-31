@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package daemon
 
@@ -8,5 +8,5 @@ import "os"
 const walletSignalsSupported = false
 
 // These functions do nothing without POSIX signals.
-func subscribeWalletSignals() (<-chan os.Signal, func()) { return nil, func() {} }
-func walletSignalAction(os.Signal) string                { return "" }
+func subscribeWalletSignals() (<-chan os.Signal, func(), error) { return nil, func() {}, nil }
+func walletSignalAction(os.Signal) string                       { return "" }

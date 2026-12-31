@@ -37,7 +37,7 @@ A signal, an authorized `stop` request, an RPC failure or a node that stops by i
 | `miningSource`, `miningJob` | `nodeMiningSource`, over `node.Mining` | `mining.go` |
 | `miningWorker` | `mineripc.Session`, over the process of `galben-miner` | `internal/mineripc` |
 | `slog.Handler` | Component filter, rotating file and bridge for libp2p logs | `internal/logging` |
-| POSIX signals | Shutdown, and optional wallet lock and unlock | `cmd/galbend`, `wallet_session.go` |
+| POSIX signals, or Ctrl+C and named events on Windows | Shutdown, and optional wallet lock and unlock | `cmd/galbend`, `wallet_session.go` |
 
 ### Endpoints
 
@@ -45,7 +45,7 @@ A signal, an authorized `stop` request, an RPC failure or a node that stops by i
 | --- | --- | --- | --- |
 | P2P | TCP and UDP (QUIC v1) | 28444 | `--p2p-port`, `--p2p-listen-address` |
 | mDNS | UDP multicast 5353 | Disabled | `--p2p-mdns`, testnet only |
-| RPC | Unix socket, HTTP | Disabled | `--rpc`, `--rpc-socket` |
+| RPC | Unix socket or Windows named pipe, HTTP | Disabled | `--rpc`, `--rpc-socket` |
 | Miner | stdin and stdout of the child process | Disabled | `--mining`, `--miner-path` |
 
 Only the P2P port needs a firewall rule, and only to accept inbound peers.
@@ -110,7 +110,8 @@ for module in ./galben-*/go.mod; do go work use "${module%/go.mod}"; done
 ```
 
 Keep the development workspace local. Use `GOWORK=off` to check the
-pinned dependencies independently.
+pinned dependencies independently. [Windows](#windows) has the equivalent
+commands for PowerShell.
 
 ## Usage
 
@@ -233,7 +234,7 @@ options.
 
 ### Local RPC
 
-Enable RPC only with a running local node, on a POSIX system:
+Enable RPC only with a running local node:
 
 ```sh
 ./galbend-testnet --rpc --rpc-socket /private/galben/rpc.sock \
@@ -241,8 +242,10 @@ Enable RPC only with a running local node, on a POSIX system:
 ```
 
 Create the private socket directory (mode 0700) and credentials file
-(mode 0600) beforehand. The socket path must not exist. Use separate random
-tokens for read, stop, mining and wallet access. RPC options require
+(mode 0600) beforehand. The socket path must not exist. On Windows the path
+is the name of a pipe, such as `\\.\pipe\galbend-testnet`, and needs no
+directory. Use separate random tokens for read, stop, mining and wallet
+access. RPC options require
 `--rpc`; RPC cannot accompany offline or one-shot wallet actions.
 `--print-config` reports only whether RPC paths are set, not their values.
 Invalid credential files prevent node startup. The server does not open a
@@ -272,10 +275,12 @@ or concurrent calls can still time out. The wallet file limit is 128 MiB.
 The wallet, password and adjacent `.lock` must be distinct. Any existing
 lock must be a private regular file, both online and offline.
 
-On a POSIX system, use an existing encrypted wallet and a private,
-regular password file containing exactly the password bytes (1–4096 bytes,
-including any newline). Both files must have no group or other permission
-bits, for example mode 0600; keep their directories under your control.
+Use an existing encrypted wallet and a private, regular password file
+containing exactly the password bytes (1–4096 bytes, including any newline).
+On a POSIX system, both files must have no group or other permission bits,
+for example mode 0600. On Windows, only the current user, `SYSTEM` and
+`Administrators` can have access to them; see
+[Private files](#private-files). Keep their directories under your control.
 Do not pass a password on the command line or in an environment variable.
 Create the password file using a trusted secret-management workflow, not
 a shell command containing the password.
@@ -290,8 +295,8 @@ cleared from the daemon's input buffer and is never written to logs or
 printed in configuration. The password file is
 not modified or removed; the operator is responsible for protecting and
 disposing of it. Symlinks, directories, publicly accessible files and
-oversized password files are rejected. Windows wallet operations are disabled
-until ACL verification is supported; other node modes are unaffected.
+oversized password files are rejected. On Windows the daemon examines the
+access control list of each file instead of its mode.
 Keep the wallet, password file and their lock outside the daemon log and
 its reserved archive namespace; conflicting paths are rejected.
 
@@ -362,8 +367,8 @@ To run the newly created or restored wallet later, use the default
 
 ### Temporary wallet sessions
 
-An ordinary wallet opens locked by default. On POSIX systems, an
-explicit unlock duration from 1 to 3600 seconds unlocks it after opening:
+An ordinary wallet opens locked by default. An explicit unlock duration
+from 1 to 3600 seconds unlocks it after opening:
 
 ```sh
 ./galbend-testnet --wallet --wallet-file /private/existing.wallet \
@@ -386,6 +391,12 @@ kill -USR1 GALBEND_PID  # request lock
 kill -USR2 GALBEND_PID  # reauthenticate and temporarily unlock
 ```
 
+Windows has no such signals. There the daemon creates two events that only
+the current user, `SYSTEM` and `Administrators` can set:
+`Global\galbend-PID-wallet-lock` and `Global\galbend-PID-wallet-unlock`.
+[Run on Windows](#run-on-windows) shows how to set them. The rest of this
+section applies to both.
+
 When no startup unlock duration was specified, the daemon stays locked
 until the unlock signal; that signal uses the library default of 300
 seconds. An explicit duration is also used for subsequent unlocks.
@@ -393,7 +404,7 @@ A failed reauthentication revokes the existing unlock and logs only a
 fixed diagnostic. These signals are opt-in local operator controls, not
 a separate authentication boundary or reliable RPC transport: only
 trusted users who can signal the process and control the password file
-should operate them. POSIX signals may coalesce; send one request at a
+should operate them. Signals and events may coalesce; send one request at a
 time and confirm the resulting log event. Do not signal after shutdown
 starts. The wallet control never authorizes mining's independent signer.
 The unlock and control options are accepted only with `open`.
@@ -541,7 +552,7 @@ genesis hash, not a user-provided or fabricated chain identity. It has no
 backend: no node data directory is opened, no ledger is started, and no
 P2P transport is started. Testnet uses the same identity as the online
 node. The supplied mainnet has no configured genesis hash and fails
-closed; do not override it or invent one. POSIX file permissions and the
+closed; do not override it or invent one. Private file permissions and the
 private password/recovery workflow remain required.
 
 ```sh
@@ -723,10 +734,11 @@ Keep logs outside `<data-dir>/mainnet` and `<data-dir>/testnet`. Both
 trees are reserved for node state, including keys and database files.
 The daemon checks the log directory before opening or rotating files.
 
-`--log-file` appends a copy of the filtered stream. On Unix new files use
-0600 and existing files must be private regular files with one link.
-Symlinks are rejected. The default limit is 100 MiB per file and **five
-files total**, including the active file. Both limits are positive integers.
+`--log-file` appends a copy of the filtered stream. New files use mode 0600,
+or a private access control list on Windows. Existing files must be private
+regular files with one link. Symlinks are rejected. The default limit is
+100 MiB per file and **five files total**, including the active file. Both
+limits are positive integers.
 Reserve `<path>.galbend.1` (newest archive), `.galbend.2`, etc. for rotation.
 The count is enforced on open and rotation. A count of one keeps only the
 active file. Rotation happens before writing a record that would exceed
@@ -890,8 +902,8 @@ for hardware test instructions. Update the daemon and worker together.
 
 The node creates a separate persistent block-signing seed
 (`<data-dir>/<network>/mining.seed`) only when mining is enabled. It is an
-unencrypted 32-byte file with owner-only permissions on Unix. Protect and
-back it up; losing it changes the block signer. Do not copy it to multiple
+unencrypted 32-byte file with private permissions. Protect and back it up;
+losing it changes the block signer. Do not copy it to multiple
 independent miners. The payout address is independent of this signer and
 the P2P identity; no payout private key is required. Wallet-controlled
 stake deposits are not supplied by this coordinator; any mandatory stake
@@ -941,6 +953,162 @@ device is never replaced. On shutdown the daemon cancels active
 work, requests worker shutdown, and closes and reaps the process even
 after timeout. Fixed diagnostics use the `mining` log component. Arbitrary
 child stderr is discarded rather than mixed into daemon logs.
+
+## Windows
+
+The daemon supports the same options on Windows, with the differences below.
+`galben-cli` does not support Windows. This support has not been tested on a
+real Windows system yet, so check it before using a real wallet.
+
+Requirements:
+
+- Windows 10 or later, with the data, the logs and the private files on an NTFS
+  volume. FAT32 and exFAT have no access control lists.
+- Go 1.27.4 or later. It needs no C compiler.
+- For `galben-miner`, Rust 1.101 or later with the MSVC target, which needs the
+  Visual Studio Build Tools.
+
+| Action | Unix | Windows |
+| --- | --- | --- |
+| Executable | `./galbend-testnet` | `.\galbend-testnet.exe` |
+| `--rpc-socket` | `/private/galben/rpc.sock` | `\\.\pipe\galbend-testnet` |
+| Make a file private | `chmod 600` | Keep it in the user profile, or use `icacls` |
+| Lock the wallet | `kill -USR1 PID` | Event `wallet-lock` |
+| Unlock the wallet | `kill -USR2 PID` | Event `wallet-unlock` |
+| Stop from the same terminal | Ctrl+C | Ctrl+C |
+| Stop from another terminal | `kill PID` or RPC `stop` | RPC `stop` |
+
+### Build on Windows
+
+Run from the common parent of the Galben repositories. Skip the first two
+commands if a workspace already exists.
+
+```powershell
+go work init
+Get-ChildItem .\galben-*\go.mod | ForEach-Object { go work use $_.DirectoryName }
+
+cd galben-daemon
+go build -buildvcs=false -tags testnet -o galbend-testnet.exe ./cmd/galbend
+
+cd ..\galben-miner
+cargo build --offline --locked --release
+```
+
+To build the daemon for Windows from another system:
+
+```sh
+GOOS=windows GOARCH=amd64 go build -buildvcs=false -tags testnet -o galbend-testnet.exe ./cmd/galbend
+```
+
+### Private files
+
+A private file gives access only to the current user, `SYSTEM` and
+`Administrators`, which play the role of root. The daemon creates its keys,
+wallets and logs that way in any directory. The files that you create inherit
+the permissions of their directory, and `%LOCALAPPDATA%` is normally private:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Galben\private"
+New-Item -ItemType Directory -Force $dir | Out-Null
+
+# Wallet password, without a trailing newline.
+$secure = Read-Host -AsSecureString "Wallet password"
+$plain = [System.Net.NetworkCredential]::new("", $secure).Password
+[IO.File]::WriteAllText("$dir\wallet-password", $plain)
+
+# One random token per RPC permission.
+$tokens = @{}
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+foreach ($role in "read", "stop", "mining", "wallet") {
+    $bytes = [byte[]]::new(32)
+    $rng.GetBytes($bytes)
+    $tokens[$role] = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+[IO.File]::WriteAllText("$dir\rpc-credentials.json", ($tokens | ConvertTo-Json -Compress))
+```
+
+Do not write these files with `>` or `Set-Content`. They can add a newline or a
+byte order mark, which makes the content invalid.
+
+Anywhere else, make the directory private before creating anything in it. The
+`*S-1-…` identifiers are `SYSTEM` and `Administrators` in every language:
+
+```powershell
+icacls D:\galben /inheritance:r /grant:r "$(whoami):(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
+To correct a single file:
+
+```powershell
+icacls "FILE_PATH" /inheritance:r /grant:r "$(whoami):F" "*S-1-5-18:F" "*S-1-5-32-544:F"
+```
+
+### Run on Windows
+
+Create a wallet:
+
+```powershell
+.\galbend-testnet.exe --wallet --wallet-action create `
+  --wallet-file "$dir\main.wallet" --wallet-password-file "$dir\wallet-password" `
+  --wallet-recovery-file "$dir\main.recovery" --log-level info
+```
+
+Run a node with the wallet and the RPC:
+
+```powershell
+.\galbend-testnet.exe --tx-index --address-index `
+  --wallet --wallet-file "$dir\main.wallet" --wallet-password-file "$dir\wallet-password" `
+  --wallet-control-signals `
+  --rpc --rpc-socket "\\.\pipe\galbend-testnet" --rpc-credentials-file "$dir\rpc-credentials.json" `
+  --log-level info
+```
+
+To mine, add
+`--mining --mining-address PAYOUT_ADDRESS --miner-path ..\galben-miner\target\release\galben-miner.exe`.
+
+Lock the wallet from another terminal of the same user. To unlock it, replace
+`lock` with `unlock`:
+
+```powershell
+$id = (Get-Process galbend-testnet).Id
+[Threading.EventWaitHandle]::OpenExisting("Global\galbend-$id-wallet-lock").Set()
+```
+
+### Query the RPC from PowerShell
+
+```powershell
+function Invoke-Galben($method, $token) {
+    $body = '{"version":1,"method":"' + $method + '"}'
+    $request = "POST /v1/rpc HTTP/1.1`r`nHost: local`r`nAuthorization: Bearer $token`r`n" +
+        "Content-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n$body"
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new(".", "galbend-testnet", [IO.Pipes.PipeDirection]::InOut)
+    try {
+        $pipe.Connect(3000)
+        $bytes = [Text.Encoding]::ASCII.GetBytes($request)
+        $pipe.Write($bytes, 0, $bytes.Length)
+        [IO.StreamReader]::new($pipe).ReadToEnd()
+    } finally { $pipe.Dispose() }
+}
+
+$tokens = Get-Content "$env:LOCALAPPDATA\Galben\private\rpc-credentials.json" -Raw | ConvertFrom-Json
+Invoke-Galben "status" $tokens.read
+Invoke-Galben "stop" $tokens.stop
+```
+
+The last line closes the daemon in the normal order.
+
+### Windows limitations
+
+- Closing the console window leaves only a few seconds to finish. Use Ctrl+C or
+  the RPC `stop` method.
+- A `--data-dir` outside the user profile inherits the permissions of its
+  location. New keys are private, but the database and the blocks are not. Apply
+  `icacls` to the directory.
+- An existing `mining.seed` or log file in a shared directory is rejected.
+  Correct its permissions with `icacls`. Do not delete `mining.seed`, because
+  that changes the block signer.
+- Log rotation fails if another program keeps the file open and does not allow
+  renaming it. The daemon then disables the file and continues on stderr.
 
 ## Testing
 

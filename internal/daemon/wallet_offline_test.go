@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -62,9 +61,6 @@ func TestOfflineWalletConfiguration(t *testing.T) {
 func TestOfflineUnconfiguredMainnet(t *testing.T) {
 	if node.CompiledNetwork() == "testnet" {
 		t.Skip("mainnet configuration test")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
 	}
 	// The supplied mainnet has no configured genesis. Never manufacture one.
 	if _, err := node.CompiledWalletNetwork(); err == nil {

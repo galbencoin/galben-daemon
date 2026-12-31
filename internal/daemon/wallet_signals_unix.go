@@ -13,10 +13,10 @@ const walletSignalsSupported = true
 
 // subscribeWalletSignals returns the control signals and a function to stop
 // receiving them.
-func subscribeWalletSignals() (<-chan os.Signal, func()) {
+func subscribeWalletSignals() (<-chan os.Signal, func(), error) {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGUSR1, syscall.SIGUSR2)
-	return ch, func() { signal.Stop(ch) }
+	return ch, func() { signal.Stop(ch) }, nil
 }
 
 // walletSignalAction translates a signal into an action.

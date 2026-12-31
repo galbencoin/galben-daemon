@@ -52,9 +52,6 @@ func TestWalletProvisionConfiguration(t *testing.T) {
 }
 
 func TestWalletProvisionFiles(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	m := modeOptions{walletAction: "create", walletFile: filepath.Join(dir, "wallet"),
 		walletPasswordFile: filepath.Join(dir, "password"), walletRecoveryFile: filepath.Join(dir, "recovery")}
@@ -90,20 +87,20 @@ func TestWalletProvisionFiles(t *testing.T) {
 	if saved, err := saveWalletRecovery(backup, "test recovery data"); !saved || err != nil {
 		t.Fatal("recovery publication failed", err)
 	}
-	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(backup); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal("unsafe recovery output")
 	}
 	m.walletAction = "restore"
 	if err := checkWalletProvisioning(m); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(backup, 0644); err != nil {
+	if err := chmod(backup, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkWalletProvisioning(m); !errors.Is(err, errWalletPermissions) {
 		t.Fatal("public recovery file accepted")
 	}
-	if err := os.Chmod(backup, 0600); err != nil {
+	if err := chmod(backup, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(backup); err != nil {

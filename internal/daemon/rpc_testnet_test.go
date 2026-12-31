@@ -30,14 +30,13 @@ func TestLocalRPCNodeLifecycle(t *testing.T) {
 
 func testLocalRPC(t *testing.T, withWallet bool) {
 	socket, file, tokens := rpcTestFiles(t)
-	probe, err := net.Listen("unix", filepath.Join(filepath.Dir(socket), "probe"))
+	err := probeRPC(socket)
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 		t.Skip("environment denies Unix sockets: ", err)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe.Close()
 	data := filepath.Join(t.TempDir(), "node")
 	args, _ := walletNodeArgs(t, data)
 	args = append(args, "--rpc", "--rpc-socket", socket, "--rpc-credentials-file", file)
@@ -69,13 +68,13 @@ func testLocalRPC(t *testing.T, withWallet bool) {
 		}
 	}()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		return dialRPC(ctx, socket)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: time.Second}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		conn, err := net.Dial("unix", socket)
+		conn, err := dialRPC(ctx, socket)
 		if err == nil {
 			conn.Close()
 			break
@@ -226,9 +225,8 @@ func TestRPCNodeMethods(t *testing.T) {
 // must not leave a node running or reveal credentials.
 func TestRPCDeniedTransportCleanup(t *testing.T) {
 	socket, file, tokens := rpcTestFiles(t)
-	probe, err := net.Listen("unix", filepath.Join(filepath.Dir(socket), "probe"))
+	err := probeRPC(socket)
 	if err == nil {
-		probe.Close()
 		t.Skip("Unix sockets available; covered by TestLocalRPCNodeLifecycle")
 	}
 	if !errors.Is(err, syscall.EPERM) && !errors.Is(err, syscall.EACCES) {

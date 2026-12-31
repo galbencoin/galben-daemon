@@ -12,7 +12,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +21,6 @@ import (
 )
 
 func TestLocalWatchOnlyWallet(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "node")
 	_, cfg := walletNodeArgs(t, dataDir)

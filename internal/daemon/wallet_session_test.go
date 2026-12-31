@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -73,9 +72,6 @@ func TestWalletSessionConfiguration(t *testing.T) {
 }
 
 func TestWalletSessionTimeout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	dir := t.TempDir()
 	m := modeOptions{walletFile: filepath.Join(dir, "wallet"), walletPasswordFile: filepath.Join(dir, "password"), walletUnlockSeconds: 1}
 	password := []byte("test-only-password")
@@ -131,9 +127,6 @@ func TestWalletSessionTimeout(t *testing.T) {
 }
 
 func TestWatchAddressInput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	path := filepath.Join(t.TempDir(), "addresses")
 	first, err := wallet.EncodeAddress(wallet.Address{1})
 	if err != nil {
@@ -165,7 +158,7 @@ func TestWatchAddressInput(t *testing.T) {
 			t.Fatal("invalid address list accepted")
 		}
 	}
-	if err := os.Chmod(path, 0644); err != nil {
+	if err := chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readWatchAddresses(path); !errors.Is(err, errWalletPermissions) {

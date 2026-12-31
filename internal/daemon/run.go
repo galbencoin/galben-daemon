@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
 	"galben.org/daemon/internal/logging"
+	"galben.org/daemon/internal/oserr"
 	"galben.org/node"
 	"galben.org/rpc"
 	"galben.org/wallet"
@@ -473,11 +473,11 @@ func onlyCancellation(err, cause error) bool {
 // startupReason returns a fixed description that is safe to log.
 func startupReason(err error) string {
 	switch {
-	case errors.Is(err, syscall.EADDRINUSE):
+	case oserr.AddressInUse(err):
 		return "address already in use"
-	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+	case oserr.Permission(err):
 		return "permission denied"
-	case errors.Is(err, syscall.ENOSPC):
+	case oserr.NoSpace(err):
 		return "no space left on device"
 	}
 	if strings.HasPrefix(err.Error(), "lock node directory ") {

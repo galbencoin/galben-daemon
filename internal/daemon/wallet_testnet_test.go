@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,9 +54,6 @@ func walletNodeArgs(t *testing.T, dir string) ([]string, node.Config) {
 }
 
 func TestLocalWalletLifecycle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ACL verification is not implemented")
-	}
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "node")
 	_, cfg := walletNodeArgs(t, dataDir)
