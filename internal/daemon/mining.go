@@ -87,7 +87,7 @@ func selectMiner(start minerStart, backend, device string, log *slog.Logger) wor
 	return func(ctx context.Context) (miningWorker, error) {
 		launches++
 		if auto && selected == "gpu" && launches == miningAttempts {
-			log.Warn("GPU mining failed repeatedly; using CPU until restart")
+			log.Warn("[daemon] GPU mining failed repeatedly; using CPU until restart")
 			auto, backend = false, "cpu"
 		}
 		w, name, err := start(ctx, backend)
@@ -101,12 +101,12 @@ func selectMiner(start minerStart, backend, device string, log *slog.Logger) wor
 				if timeout {
 					cause = "timeout"
 				}
-				log.Warn("Automatic miner startup failed; using CPU until restart", "cause", cause)
+				log.Warn("[daemon] Automatic miner startup failed; using CPU until restart", "cause", cause)
 				auto, backend = false, "cpu"
 			}
 			return nil, err
 		}
-		log.Info("Miner backend selected", "backend", name)
+		log.Info("[daemon] Miner backend selected", "backend", name)
 		return w, nil
 	}
 }
@@ -116,27 +116,30 @@ func selectMiner(start minerStart, backend, device string, log *slog.Logger) wor
 func coordinateMining(ctx context.Context, source miningSource, start workerFactory, log *slog.Logger, retry, poll time.Duration) error {
 	workerLog := log.With("component", "mining")
 	for attempt := 1; attempt <= miningAttempts && ctx.Err() == nil; attempt++ {
+		workerLog.Debug("[daemon] Starting miner worker", "attempt", attempt, "attempts", miningAttempts)
+		launched := time.Now()
 		// Allow a graceful SHUTDOWN even after the daemon context is cancelled.
 		// Session deadlines still bound all I/O and Close always reaps the child.
 		w, err := start(context.WithoutCancel(ctx))
 		if err == nil {
-			workerLog.Info("Miner worker started", "attempt", attempt)
+			workerLog.Info("[daemon] Miner worker started", "attempt", attempt, "duration", time.Since(launched).Round(time.Millisecond))
 			err = mineSession(ctx, source, w, log, poll)
 			w.Close()
 		}
 		if ctx.Err() != nil {
 			if err != nil {
-				workerLog.Warn("Miner worker stopped without a clean shutdown")
+				workerLog.Warn("[daemon] Miner worker stopped without a clean shutdown", "cause", minerCause(err))
 			}
+			workerLog.Debug("[daemon] Miner worker stopped")
 			return nil
 		}
 		// The user asked for a backend that does not exist here. Retrying is
 		// useless.
 		if errors.Is(err, mineripc.WorkerError(2)) {
-			workerLog.Error("Requested miner backend or device unavailable")
+			workerLog.Error("[daemon] Requested miner backend or device unavailable")
 			return err
 		}
-		workerLog.Warn("Miner worker failed", "attempt", attempt)
+		workerLog.Warn("[daemon] Miner worker failed", "attempt", attempt, "attempts", miningAttempts, "cause", minerCause(err))
 		if attempt == miningAttempts {
 			return errors.New("mining worker retry limit reached")
 		}
@@ -170,10 +173,11 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 	var waitCause, failedCause string
 	var failures uint64
 	var lastWarning time.Time
+	meter := miningMeter{log: log, since: time.Now()}
 	// Log each reason for waiting only once.
 	waiting := func(cause string) {
 		if cause != waitCause {
-			log.Debug("Mining waiting", "cause", cause)
+			log.Debug("[daemon] Mining waiting", "cause", cause)
 			waitCause = cause
 		}
 	}
@@ -191,8 +195,11 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			if err := worker.Cancel(id); err != nil {
 				return err
 			}
-			log.Debug("Mining job cancelled", "job_id", id)
+			log.Debug("[daemon] Mining job cancelled", "job_id", id, "height", meter.height, "hashes", meter.job, "duration", time.Since(started).Round(time.Millisecond))
 			job = nil
+		}
+		if job != nil || waitCause != "" {
+			meter.report(waitCause)
 		}
 		if job == nil {
 			if !source.Ready() {
@@ -223,11 +230,11 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 					if cause != failedCause {
 						failedCause, failures = cause, 1
 						lastWarning = now
-						log.Warn("Mining job construction failed", "cause", cause, "failures", failures)
+						log.Warn("[daemon] Mining job construction failed", "cause", cause, "failures", failures)
 					} else {
 						failures++
 						if now.Sub(lastWarning) >= miningWarningInterval {
-							log.Warn("Mining job construction failed", "cause", cause, "failures", failures)
+							log.Warn("[daemon] Mining job construction failed", "cause", cause, "failures", failures)
 							lastWarning = now
 						}
 					}
@@ -246,18 +253,20 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			if id == 0 {
 				return errors.New("mining job ID exhausted")
 			}
-			if err := worker.NewJob(id, next.Challenge()); err != nil {
+			challenge := next.Challenge()
+			if err := worker.NewJob(id, challenge); err != nil {
 				return err
 			}
 			job = next
+			meter.begin(challenge)
 			if failures != 0 {
-				log.Info("Mining job construction recovered", "cause", failedCause, "failures", failures)
+				log.Info("[daemon] Mining job construction recovered", "cause", failedCause, "failures", failures)
 				failedCause, failures = "", 0
 				lastWarning = time.Time{}
 			}
 			waitCause = ""
 			started = time.Now()
-			log.Debug("Mining job started", "job_id", id)
+			log.Debug("[daemon] Mining job started", "job_id", id, "height", meter.height, "expected_hashes", meter.expected)
 		}
 		event, err := worker.Next()
 		if err != nil {
@@ -272,31 +281,34 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			return mineripc.ErrOrder
 		}
 		if event.Nonce == nil {
-			log.Debug("Mining progress", "job_id", id, "hashes", event.Hashes, "hashes_per_second", float64(event.Hashes)/time.Since(started).Seconds())
+			meter.add(event.Hashes)
+			log.Debug("[daemon] Mining progress", "job_id", id, "hashes", event.Hashes, "hashes_per_second", float64(event.Hashes)/time.Since(started).Seconds(), "effort_percent", meter.effortPercent())
 			continue
 		}
 		finished := job
 		job = nil // SOLUTION has already stopped the search in the worker.
+		log.Debug("[daemon] Mining solution received", "job_id", id, "height", meter.height, "duration", time.Since(started).Round(time.Millisecond))
 		// Complete rejects an expired job. A newer mempool is not a reason to
 		// discard a valid block.
 		if ctx.Err() != nil || !source.Ready() {
-			log.Debug("Stale mining solution discarded", "job_id", id)
+			log.Debug("[daemon] Stale mining solution discarded", "job_id", id)
 			continue
 		}
 		result := finished.Complete(*event.Nonce)
 		switch result.Status {
 		case node.MiningPendingActivation, node.MiningValid:
-			log.Info("Mining block accepted", "job_id", id, "block_id", result.BlockID, "status", string(result.Status))
+			log.Info("[daemon] Mining block accepted", "job_id", id, "height", meter.height, "block_id", result.BlockID, "status", string(result.Status), "effort_percent", meter.effortPercent())
+			meter.effort = 0
 			if result.RelayError != nil {
-				log.Warn("Mining block announcement failed", "block_id", result.BlockID)
+				log.Warn("[daemon] Mining block announcement failed", "block_id", result.BlockID)
 			}
 		case node.MiningInvalidSolution:
-			log.Warn("Invalid mining solution rejected", "job_id", id)
+			log.Warn("[daemon] Invalid mining solution rejected", "job_id", id)
 			return errors.New("invalid mining proof")
 		case node.MiningStale:
-			log.Debug("Stale mining solution discarded", "job_id", id)
+			log.Debug("[daemon] Stale mining solution discarded", "job_id", id)
 		default:
-			log.Warn("Mining candidate rejected locally", "job_id", id, "cause", result.Cause)
+			log.Warn("[daemon] Mining candidate rejected locally", "job_id", id, "cause", result.Cause)
 			miningWait(ctx, poll)
 		}
 	}

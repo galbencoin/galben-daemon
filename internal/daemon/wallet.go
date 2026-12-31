@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,7 +71,7 @@ func readWalletInput(path string, forbidden os.FileInfo, limit int) ([]byte, err
 }
 
 // openLocalWallet opens a wallet that uses the ledger of the running node.
-func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
+func openLocalWallet(n *node.Node, m modeOptions, logger *slog.Logger) (*wallet.Wallet, error) {
 	backend, err := n.WalletBackend()
 	if err != nil {
 		return nil, err
@@ -79,7 +80,7 @@ func openLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openWallet(m, wallet.Config{Network: tip.Network, Backend: backend})
+	return openWallet(m, wallet.Config{Network: tip.Network, Backend: backend, Logger: logger})
 }
 
 // openWallet checks the files and opens an existing wallet.
@@ -200,10 +201,10 @@ func walletLogConflict(m modeOptions, logFile string) bool {
 // walletCancellationMessage describes a cancelled one-shot action.
 func walletCancellationMessage(m modeOptions) string {
 	if m.walletAction == "inspect" {
-		return "Wallet inspection cancelled"
+		return "[daemon] Wallet inspection cancelled"
 	}
 	if m.requiresWalletIndexes() || m.walletAction == "new-address" {
-		return "Wallet action cancelled"
+		return "[daemon] Wallet action cancelled"
 	}
-	return "Wallet provisioning cancelled"
+	return "[daemon] Wallet provisioning cancelled"
 }

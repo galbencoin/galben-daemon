@@ -28,7 +28,7 @@ func (o Options) Validate() error {
 	if o.LogComponents != "" {
 		for _, name := range strings.Split(o.LogComponents, ",") {
 			switch name {
-			case "daemon", "p2p", "discovery", "sync", "storage", "gossip", "p2p-dependency", "mining", "wallet":
+			case "daemon", "node", "p2p", "discovery", "sync", "storage", "ledger", "validation", "mempool", "gossip", "p2p-dependency", "mining", "wallet", "rpc":
 			default:
 				return errors.New("invalid log-components list; see --help")
 			}

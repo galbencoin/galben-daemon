@@ -47,10 +47,10 @@ func (c *dependencyCore) Write(entry zapcore.Entry, _ []zapcore.Field) error {
 	case zapcore.WarnLevel:
 		level = slog.LevelWarn
 	}
-	message := "P2P dependency diagnostic"
+	message := "[daemon] P2P dependency diagnostic"
 	// This message is common and harmless, so it keeps its fixed text.
 	if entry.Message == "failed to resolve local interface addresses" {
-		message = "Failed to resolve local interface addresses"
+		message = "[daemon] Failed to resolve local interface addresses"
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

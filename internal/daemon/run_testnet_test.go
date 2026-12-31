@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -120,13 +121,17 @@ func testForegroundShutdown(t *testing.T, level, dir string) node.Config {
 			if err := json.Unmarshal([]byte(line), &row); err != nil || row.Component == "" {
 				t.Fatal(line, err)
 			}
+			// Every message starts with the module that writes it.
+			if !regexp.MustCompile(`^\[[a-z0-9-]+\] [A-Z]`).MatchString(row.Msg) {
+				t.Fatal(line)
+			}
 			if level == "error" && row.Level != "ERROR" {
 				t.Fatal(line)
 			}
-			if row.Msg == "Node started" {
+			if row.Msg == "[daemon] Node started" {
 				started = row.Network == "testnet" && row.PeerID != "" && len(row.Addresses) != 0 && row.Height != nil && *row.Height == 0
 			}
-			closed = closed || row.Msg == "Node closed"
+			closed = closed || row.Msg == "[daemon] Node closed"
 		}
 		if (level == "info" || level == "debug") && (!started || !closed) {
 			t.Fatal(stderr.String())

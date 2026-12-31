@@ -21,34 +21,34 @@ func runOfflineWallet(ctx context.Context, m modeOptions, network wallet.Network
 	}
 	// Without a backend, the wallet rejects any operation that needs the
 	// chain.
-	cfg := wallet.Config{Network: network}
+	cfg := wallet.Config{Network: network, Logger: logger}
 	var w *wallet.Wallet
 	var err error
 	if m.provisionsWallet() {
 		var saved bool
 		w, saved, err = provisionWallet(m, cfg, 0)
 		if saved {
-			walletLog.Info("Recovery file published")
+			walletLog.Info("[daemon] Recovery file published")
 			if err != nil {
-				log.Error("Recovery file retained; wallet creation did not complete")
+				log.Error("[daemon] Recovery file retained; wallet creation did not complete")
 			}
 		}
 	} else {
 		w, err = openWallet(m, cfg)
 	}
 	if err != nil {
-		log.Error("Offline wallet open or provisioning failed", "reason", walletReason(err))
+		log.Error("[daemon] Offline wallet open or provisioning failed", "reason", walletReason(err))
 		return ExitOperational
 	}
 	defer func() {
 		if err := w.Close(); err != nil {
-			log.Error("Close wallet failed")
+			log.Error("[daemon] Close wallet failed")
 			code = ExitOperational
 		} else {
-			walletLog.Info("Wallet closed")
+			walletLog.Info("[daemon] Wallet closed")
 		}
 	}()
-	walletLog.Info("Offline wallet ready", "mode", walletMode(w.Mode()))
+	walletLog.Info("[daemon] Offline wallet ready", "mode", walletMode(w.Mode()))
 	if ctx.Err() != nil {
 		log.Error(walletCancellationMessage(m))
 		return ExitOperational
@@ -65,9 +65,10 @@ func runOfflineWallet(ctx context.Context, m modeOptions, network wallet.Network
 		err = wallet.ErrBackend
 	}
 	if err != nil {
-		log.Error("Offline wallet action failed", "reason", walletReason(err))
+		log.Error("[daemon] Offline wallet action failed", "reason", walletReason(err))
 		return ExitOperational
 	}
+	walletLog.Info("[daemon] Offline wallet action completed", "action", m.walletAction)
 	return ExitSuccess
 }
 

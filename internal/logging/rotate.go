@@ -48,7 +48,7 @@ func (w *fileOutput) Write(p []byte) (int, error) {
 	n, err := w.stderr.Write(p)
 	if w.log != nil {
 		if fileErr := w.log.write(p); fileErr != nil {
-			w.diagnostic.Error("Log file write failed", "reason", FileReason(fileErr))
+			w.diagnostic.Error("[daemon] Log file write failed", "reason", FileReason(fileErr))
 			if !errors.Is(fileErr, errRecordSize) {
 				w.close()
 			}
@@ -61,7 +61,7 @@ func (w *fileOutput) Write(p []byte) (int, error) {
 func (w *fileOutput) close() {
 	if w.log != nil {
 		if err := w.log.close(); err != nil {
-			w.diagnostic.Error("Log file close failed", "reason", FileReason(err))
+			w.diagnostic.Error("[daemon] Log file close failed", "reason", FileReason(err))
 		}
 		w.log = nil
 	}

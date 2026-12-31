@@ -159,7 +159,7 @@ func TestOfflineWalletLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
-	w, err = openLocalWallet(n, modeOptions{walletFile: file, walletPasswordFile: pass})
+	w, err = openLocalWallet(n, modeOptions{walletFile: file, walletPasswordFile: pass}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

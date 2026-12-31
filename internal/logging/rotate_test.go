@@ -46,6 +46,13 @@ func TestComponentSelection(t *testing.T) {
 	}
 }
 
+func TestComponentNames(t *testing.T) {
+	names := "daemon,node,p2p,discovery,sync,storage,ledger,validation,mempool,gossip,p2p-dependency,mining,wallet,rpc"
+	if err := (Options{LogComponents: names, LogMaxSizeMiB: 1, LogMaxFiles: 1}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLogRotation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "node.log")

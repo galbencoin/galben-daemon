@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"galben.org/daemon/internal/logging"
 	"galben.org/node"
@@ -76,7 +77,7 @@ func buildVersion() string {
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defaults, err := node.DefaultConfig()
 	if err != nil && !errors.Is(err, node.ErrDefaultDir) {
-		logging.New(stderr, "warn", "text").With("component", "daemon").Error("Configuration defaults failed")
+		logging.New(stderr, "warn", "text").With("component", "daemon").Error("[daemon] Configuration defaults failed")
 		return ExitOperational
 	}
 	a, flags, err := parse(args, defaults, stderr)
@@ -113,7 +114,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				message = err.Error()
 			}
 		}
-		logging.New(stderr, "error", a.logFormat).With("component", "daemon").Error(message)
+		logging.New(stderr, "error", a.logFormat).With("component", "daemon").Error("[daemon] " + message)
 		return ExitUsage
 	}
 	diagnostic := logging.New(stderr, "error", a.logFormat).With("component", "daemon")
@@ -124,13 +125,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.SetOutput(out)
 		flags.Usage()
 		if err := out.Flush(); err != nil {
-			diagnostic.Error("Write help failed")
+			diagnostic.Error("[daemon] Write help failed")
 			return ExitOperational
 		}
 		return ExitSuccess
 	case a.version:
 		if _, err := fmt.Fprintf(stdout, "galbend %s network=%s protocol=%d\n", buildVersion(), node.CompiledNetwork(), node.ProtocolVersion); err != nil {
-			diagnostic.Error("Write version failed")
+			diagnostic.Error("[daemon] Write version failed")
 			return ExitOperational
 		}
 		return ExitSuccess
@@ -138,7 +139,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(effectiveConfig{Services: a.modes.services, Network: node.CompiledNetwork(), ProtocolVersion: node.ProtocolVersion, Config: a.config, P2PBootstrap: a.bootstrap, P2PMDNS: a.mdns, WalletFile: a.modes.walletFile, WalletPasswordFileSet: a.modes.walletPasswordFile != "", WalletAction: a.modes.walletAction, WalletOffline: a.modes.offline, RPCSocketSet: a.modes.rpcSocket != "", RPCCredentialsFileSet: a.modes.rpcCredentialsFile != "", WalletRecoveryFileSet: a.modes.walletRecoveryFile != "", WalletAddressesFileSet: a.modes.walletAddressesFile != "", WalletUnlockSeconds: a.modes.walletUnlockSeconds, WalletControlSignals: a.modes.walletControlSignals, WalletAddressSet: a.modes.walletAddress != "", WalletHistoryOffset: a.modes.walletHistoryOffset, WalletHistoryLimit: a.modes.walletHistoryLimit, WalletStakeRequestFileSet: a.modes.walletStakeRequestFile != "", WalletStakeOutputFileSet: a.modes.walletStakeOutputFile != "", WalletStakePolicyFileSet: a.modes.walletStakePolicyFile != "", MinerPath: a.modes.minerPath, MinerBackend: a.modes.minerBackend, MinerDevice: a.modes.minerDevice, MinerThreads: a.modes.minerThreads, MiningAddress: a.modes.miningAddress, MiningAllowOffline: a.modes.miningAllowOffline, LogLevel: a.logLevel, LogFormat: a.logFormat, Options: a.logs, TestnetConsensus: a.consensus, TestnetRules: a.rules}); err != nil {
-			diagnostic.Error("Write configuration failed")
+			diagnostic.Error("[daemon] Write configuration failed")
 			return ExitOperational
 		}
 		return ExitSuccess
@@ -152,31 +153,31 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	// Check the paths before the logger creates or rotates any file.
 	if a.config.DataDir != "" && nodeLogConflict(a.config.DataDir, a.logs.LogFile) {
-		diagnostic.Error("Log files must be outside node network directories")
+		diagnostic.Error("[daemon] Log files must be outside node network directories")
 		return ExitUsage
 	}
 	if a.modes.Wallet && walletLogConflict(a.modes, a.logs.LogFile) {
-		diagnostic.Error("Wallet files must not be log files or log archives")
+		diagnostic.Error("[daemon] Wallet files must not be log files or log archives")
 		return ExitUsage
 	}
 	// Check the files of one-shot actions before starting the node, which is
 	// slow.
 	if a.modes.Wallet && a.modes.provisionsWallet() {
 		if err := checkWalletProvisioning(a.modes); err != nil {
-			diagnostic.Error("Invalid wallet provisioning files", "reason", walletReason(err))
+			diagnostic.Error("[daemon] Invalid wallet provisioning files", "reason", walletReason(err))
 			return ExitOperational
 		}
 	}
 	if a.modes.Wallet && a.modes.walletAction == "stake-authorize" {
 		if err := checkWalletStakeFiles(a.modes); err != nil {
-			diagnostic.Error("Invalid stake authorization files", "reason", walletReason(err))
+			diagnostic.Error("[daemon] Invalid stake authorization files", "reason", walletReason(err))
 			return ExitOperational
 		}
 	}
 	if a.modes.RPC {
 		a.rpcCredentials, err = readRPCConfiguration(a)
 		if err != nil {
-			diagnostic.Error("Invalid RPC configuration")
+			diagnostic.Error("[daemon] Invalid RPC configuration")
 			return ExitOperational
 		}
 	}
@@ -184,13 +185,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if a.modes.offline {
 		offlineNetwork, err = node.CompiledWalletNetwork()
 		if err != nil {
-			diagnostic.Error("Offline wallet network or genesis is not configured")
+			diagnostic.Error("[daemon] Offline wallet network or genesis is not configured")
 			return ExitOperational
 		}
 	}
 	logger, closeLogs, err := logging.Open(stderr, a.logLevel, a.logFormat, a.logs)
 	if err != nil {
-		diagnostic.Error("Open log file failed", "reason", logging.FileReason(err))
+		diagnostic.Error("[daemon] Open log file failed", "reason", logging.FileReason(err))
 		return ExitOperational
 	}
 	defer closeLogs()
@@ -225,14 +226,16 @@ func watchNode(ctx context.Context, stopped <-chan struct{}, cancel context.Canc
 // them in reverse order of dependency.
 func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Writer) int {
 	log := logger.With("component", "daemon")
+	started := time.Now()
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	log.Info("Starting node", "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
+	log.Info("[daemon] Starting node", "version", buildVersion(), "network", node.CompiledNetwork(), "protocol", node.ProtocolVersion)
+	logSettings(log, a)
 	if a.consensus != nil {
-		log.Info("Testnet consensus", "base_difficulty", a.consensus.BaseDifficulty, "difficulty_growth_interval", a.consensus.DifficultyGrowthInterval)
+		log.Info("[daemon] Testnet consensus", "base_difficulty", a.consensus.BaseDifficulty, "difficulty_growth_interval", a.consensus.DifficultyGrowthInterval)
 	}
 	if a.rules != nil {
-		log.Info("Testnet rules", "rules", *a.rules)
+		log.Info("[daemon] Testnet rules", "rules", *a.rules)
 	}
 	// Wallet ownership requires closing it before the node ledger. Propagate
 	// cancellation while opening the node, then let this owner close both.
@@ -257,7 +260,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			}
 			return ExitSuccess
 		}
-		log.Error("Open node failed", "reason", startupReason(err))
+		log.Error("[daemon] Open node failed", "reason", startupReason(err))
 		return ExitOperational
 	}
 	go watchNode(ctx, nodeStopped(n), stop)
@@ -266,7 +269,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	if a.config.P2P.LocalOnly {
 		startup = log.With("chain_id", d.ChainID, "genesis", d.Genesis, "tip", d.Tip)
 	}
-	startup.Info("Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State)
+	startup.Info("[daemon] Node started", "network", d.Network, "peer_id", d.PeerID, "addresses", d.ListenAddresses, "height", d.Height, "state", d.State, "duration", time.Since(started).Round(time.Millisecond))
 	code := ExitSuccess
 	var localWallet *wallet.Wallet
 	var stopWalletSession func()
@@ -278,33 +281,33 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	// Open or create the wallet, and run its one-shot action if there is one.
 	if a.modes.Wallet && !walletCancelled {
 		if !a.modes.provisionsWallet() {
-			localWallet, err = openLocalWallet(n, a.modes)
+			localWallet, err = openLocalWallet(n, a.modes, logger)
 		} else {
 			var recoverySaved bool
-			localWallet, recoverySaved, err = provisionLocalWallet(n, a.modes)
+			localWallet, recoverySaved, err = provisionLocalWallet(n, a.modes, logger)
 			if recoverySaved {
-				logger.With("component", "wallet").Info("Recovery file published")
+				logger.With("component", "wallet").Info("[daemon] Recovery file published")
 				if err != nil {
-					log.Error("Recovery file retained; wallet creation did not complete")
+					log.Error("[daemon] Recovery file retained; wallet creation did not complete")
 				}
 			}
 		}
 		if err != nil {
 			if !a.modes.provisionsWallet() {
-				log.Error("Open wallet failed", "reason", walletReason(err))
+				log.Error("[daemon] Open wallet failed", "reason", walletReason(err))
 			} else {
-				log.Error("Wallet provisioning failed", "reason", walletReason(err))
+				log.Error("[daemon] Wallet provisioning failed", "reason", walletReason(err))
 			}
 			code = ExitOperational
 		} else {
-			message := "Wallet opened"
+			message := "[daemon] Wallet opened"
 			switch a.modes.walletAction {
 			case "create":
-				message = "Wallet created"
+				message = "[daemon] Wallet created"
 			case "restore":
-				message = "Wallet restored"
+				message = "[daemon] Wallet restored"
 			case "create-watch-only":
-				message = "Watch-only wallet created"
+				message = "[daemon] Watch-only wallet created"
 			}
 			walletLog := logger.With("component", "wallet")
 			walletLog.Info(message, "mode", walletMode(localWallet.Mode()))
@@ -312,7 +315,7 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			case "open":
 				stopWalletSession, err = startWalletSession(localWallet, a.modes, logger)
 				if err != nil {
-					log.Error("Wallet session failed", "reason", walletReason(err))
+					log.Error("[daemon] Wallet session failed", "reason", walletReason(err))
 					code = ExitOperational
 				}
 			case "balance", "history", "pending", "stake-authorize":
@@ -322,19 +325,21 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 						var saved bool
 						saved, err = authorizeWalletStake(ctx, localWallet, backend, a.modes)
 						if saved {
-							walletLog.Info("Signed stake file published")
+							walletLog.Info("[daemon] Signed stake file published")
 						}
 					} else {
 						err = queryWallet(ctx, localWallet, backend, a.modes, stdout)
 					}
 				}
 				if err != nil {
-					log.Error("Wallet action failed", "reason", walletReason(err))
+					log.Error("[daemon] Wallet action failed", "reason", walletReason(err))
 					code = ExitOperational
+				} else {
+					walletLog.Info("[daemon] Wallet action completed", "action", a.modes.walletAction)
 				}
 			case "inspect":
 				if err := inspectWallet(localWallet, stdout); err != nil {
-					log.Error("Write wallet information failed")
+					log.Error("[daemon] Write wallet information failed")
 					code = ExitOperational
 				}
 			}
@@ -343,26 +348,29 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	// RPC and mining only start if everything before them worked.
 	var rpcServer *rpc.Server
 	if code == ExitSuccess && a.modes.RPC && ctx.Err() == nil {
-		rpcServer, err = startRPC(a, n, localWallet, func() { stop(nil) })
+		rpcServer, err = startRPC(a, n, localWallet, func() { stop(nil) }, logger)
 		if err != nil {
-			log.Error("Start RPC failed")
+			log.Error("[daemon] Start RPC failed")
 			code = ExitOperational
 		} else {
-			log.Info("Local RPC started")
+			log.Info("[daemon] Local RPC started")
 			go watchRPC(ctx, rpcServer.Done(), stop)
 		}
+	}
+	if code == ExitSuccess && ctx.Err() == nil && (!a.modes.Wallet || a.modes.walletAction == "open") {
+		log.Info("[daemon] Daemon ready", "wallet", a.modes.Wallet, "rpc", a.modes.RPC, "mining", a.modes.Mining, "duration", time.Since(started).Round(time.Millisecond))
 	}
 	if code == ExitSuccess && a.modes.Mining && ctx.Err() == nil {
 		// Mining runs in the foreground until the daemon stops.
 		miner, err := n.OpenMining(a.modes.miningAddress, a.modes.miningAllowOffline)
 		if err != nil {
-			log.Error("Open block signer failed")
+			log.Error("[daemon] Open block signer failed")
 			code = ExitOperational
 		} else if path, err := filepath.Abs(a.modes.minerPath); err != nil {
-			log.Error("Resolve miner executable failed")
+			log.Error("[daemon] Resolve miner executable failed")
 			code = ExitOperational
 		} else if err := runMining(ctx, nodeMiningSource{miner}, path, a.modes.minerBackend, a.modes.minerThreads, a.modes.minerDevice, logger); err != nil {
-			log.Error("Mining stopped after worker failures")
+			log.Error("[daemon] Mining stopped after worker failures")
 			code = ExitOperational
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
@@ -371,20 +379,21 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	}
 	if errors.Is(context.Cause(ctx), errNodeStopped) {
 		// A supervisor must see the failure and open the storage again.
-		log.Error("Node stopped after a storage failure")
+		log.Error("[daemon] Node stopped after a storage failure")
 		code = ExitOperational
 	}
+	log.Info("[daemon] Shutting down", "cause", shutdownCause(ctx, code), "uptime", time.Since(started).Round(time.Second))
 	// Close RPC first, so that no request uses the wallet or the node.
 	if rpcServer != nil {
 		if errors.Is(context.Cause(ctx), errRPCStopped) {
-			log.Error("Local RPC stopped unexpectedly")
+			log.Error("[daemon] Local RPC stopped unexpectedly")
 			code = ExitOperational
 		}
 		if err := rpcServer.Close(); err != nil {
-			log.Error("Close RPC failed")
+			log.Error("[daemon] Close RPC failed")
 			code = ExitOperational
 		} else {
-			log.Info("Local RPC closed")
+			log.Info("[daemon] Local RPC closed")
 		}
 	}
 	// Then lock and close the wallet, which depends on the ledger of the
@@ -394,19 +403,47 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 	}
 	if localWallet != nil {
 		if err := localWallet.Close(); err != nil {
-			log.Error("Close wallet failed")
+			log.Error("[daemon] Close wallet failed")
 			code = ExitOperational
 		} else {
-			logger.With("component", "wallet").Info("Wallet closed")
+			logger.With("component", "wallet").Info("[daemon] Wallet closed")
 		}
 	}
-	log.Info("Closing node")
+	log.Info("[daemon] Closing node")
+	closing := time.Now()
 	if err := n.Close(); err != nil {
-		log.Error("Close node failed")
+		log.Error("[daemon] Close node failed")
 		return ExitOperational
 	}
-	log.Info("Node closed")
+	log.Info("[daemon] Node closed", "duration", time.Since(closing).Round(time.Millisecond))
 	return code
+}
+
+// logSettings records the limits that explain the behavior of a run. It leaves
+// out paths, addresses and any other private option.
+func logSettings(log *slog.Logger, a arguments) {
+	c, p := a.config, a.config.P2P
+	log.Debug("[daemon] Node settings", "prune_gib", c.PruneGiB, "min_free_disk_gib", c.MinFreeDiskGiB, "db_cache_mib", c.DBCacheMiB, "mempool_mib", c.MempoolMiB,
+		"tx_index", c.TxIndex, "address_index", c.AddressIndex, "signature_workers", c.Validation.SignatureWorkers, "max_pending_blocks", c.Validation.MaxPendingBlocks)
+	log.Debug("[daemon] P2P settings", "port", p.Port, "local_only", p.LocalOnly, "mdns", a.mdns, "seeds", len(a.bootstrap), "max_peers", p.MaxPeers, "max_inbound", p.MaxInbound,
+		"max_outbound", p.MaxOutbound, "memory_mib", p.MemoryMiB, "mempool_sync", p.MempoolSync)
+	log.Debug("[daemon] Service settings", "wallet", a.modes.Wallet, "rpc", a.modes.RPC, "mining", a.modes.Mining, "log_level", a.logLevel, "log_file", a.logs.LogFile != "")
+}
+
+// shutdownCause returns a stable category for the end of a run.
+func shutdownCause(ctx context.Context, code int) string {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errNodeStopped):
+		return "node_stopped"
+	case errors.Is(cause, errRPCStopped):
+		return "rpc_stopped"
+	case cause != nil:
+		return "requested"
+	case code != ExitSuccess:
+		return "failed"
+	default:
+		return "completed"
+	}
 }
 
 // A cancelled startup is clean only if no independent cleanup error was joined.

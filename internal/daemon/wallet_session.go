@@ -52,7 +52,7 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 		if err := unlockLocalWallet(w, m); err != nil {
 			return nil, err
 		}
-		log.Info("Wallet unlocked", "seconds", m.walletUnlockSeconds)
+		log.Info("[daemon] Wallet unlocked", "seconds", m.walletUnlockSeconds)
 	}
 	// The wallet stays locked, so no goroutine is needed.
 	if !m.walletControlSignals && m.walletUnlockSeconds == 0 {
@@ -62,7 +62,7 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 	stopSignals := func() {}
 	if m.walletControlSignals {
 		signals, stopSignals = subscribeWalletSignals()
-		log.Info("Wallet control ready")
+		log.Info("[daemon] Wallet control ready")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -85,19 +85,19 @@ func startWalletSession(w *wallet.Wallet, m modeOptions, logger *slog.Logger) (f
 				switch walletSignalAction(sig) {
 				case "lock":
 					w.Lock()
-					log.Info("Wallet lock requested", "mode", walletMode(w.Mode()))
+					log.Info("[daemon] Wallet lock requested", "mode", walletMode(w.Mode()))
 				case "unlock":
 					if err := unlockLocalWallet(w, m); err != nil {
-						diagnostic.Error("Wallet unlock failed", "reason", walletReason(err), "mode", walletMode(w.Mode()))
+						diagnostic.Error("[daemon] Wallet unlock failed", "reason", walletReason(err), "mode", walletMode(w.Mode()))
 					} else {
-						log.Info("Wallet unlocked", "seconds", int64(walletUnlockDuration(m)/time.Second))
+						log.Info("[daemon] Wallet unlocked", "seconds", int64(walletUnlockDuration(m)/time.Second))
 					}
 				}
 				previous = w.Mode()
 			case <-ticker.C:
 				current := w.Mode()
 				if previous == wallet.Unlocked && current == wallet.Locked {
-					log.Info("Wallet locked", "reason", "timeout")
+					log.Info("[daemon] Wallet locked", "reason", "timeout")
 				}
 				previous = current
 			}

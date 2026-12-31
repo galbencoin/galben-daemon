@@ -92,7 +92,7 @@ func TestLocalWalletLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := modeOptions{walletFile: file, walletPasswordFile: passFile}
-	w, err = openLocalWallet(n, m)
+	w, err = openLocalWallet(n, m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestLocalWalletLifecycle(t *testing.T) {
 	if _, err := w.NewAddress("forbidden"); !errors.Is(err, wallet.ErrLocked) {
 		t.Fatal("opening granted signing permissions")
 	}
-	if _, err := openLocalWallet(n, m); !errors.Is(err, wallet.ErrBusy) {
+	if _, err := openLocalWallet(n, m, nil); !errors.Is(err, wallet.ErrBusy) {
 		t.Fatal("wallet lock not enforced", err)
 	}
 	if err := w.Close(); err != nil {

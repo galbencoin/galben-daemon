@@ -124,14 +124,14 @@ func (p *daemonProcess) wait(t *testing.T, description string, match func(daemon
 				t.Fatal(err, line)
 			}
 			t.Log(p.cmd.Process.Pid, line)
-			if e.Msg == "Node started" {
+			if e.Msg == "[daemon] Node started" {
 				if e.Network != "testnet" || e.PeerID == "" || e.Height == nil || *e.Height != 0 ||
 					len(e.ChainID) != 64 || len(e.Genesis) != 128 || e.Tip != e.Genesis {
 					t.Fatal("invalid initial testnet diagnostics", line)
 				}
 				p.started = e
 			}
-			if e.Msg == "Chain tip changed" {
+			if e.Msg == "[p2p-service] Chain tip changed" {
 				t.Fatal("unexpected chain change", line)
 			}
 			if match(e) {
@@ -146,7 +146,7 @@ func (p *daemonProcess) stop(t *testing.T) {
 	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	p.wait(t, "clean shutdown", func(e daemonEvent) bool { return e.Msg == "Node closed" })
+	p.wait(t, "clean shutdown", func(e daemonEvent) bool { return e.Msg == "[daemon] Node closed" })
 	select {
 	case <-p.done:
 		if p.err != nil {
@@ -162,17 +162,17 @@ func (p *daemonProcess) synced(t *testing.T, peerID, transport string) {
 	var connected, accepted, synced bool
 	p.wait(t, "mutual synchronization", func(e daemonEvent) bool {
 		switch e.Msg {
-		case "Transport connected":
+		case "[p2p-service] Transport connected":
 			if e.PeerID != peerID || transport != "" && e.Transport != transport {
 				t.Fatal("unexpected connection", e)
 			}
 			connected = true
-		case "Peer accepted":
+		case "[p2p-service] Peer accepted":
 			if e.PeerID != peerID {
 				t.Fatal("unexpected peer", e)
 			}
 			accepted = true
-		case "State changed":
+		case "[p2p-service] State changed":
 			synced = e.State == "Synced"
 			if e.State == "Offline" {
 				connected, accepted = false, false
@@ -197,7 +197,7 @@ func TestTwoProcesses(t *testing.T) {
 			dirA, dirB := t.TempDir(), t.TempDir()
 			portA := localPort(t)
 			a := startDaemon(t, binary, dirA, portA, "")
-			started := func(e daemonEvent) bool { return e.Msg == "Node started" }
+			started := func(e daemonEvent) bool { return e.Msg == "[daemon] Node started" }
 			a.wait(t, "A startup", started)
 			first := a.started
 			endpoint := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", portA)
@@ -217,7 +217,7 @@ func TestTwoProcesses(t *testing.T) {
 			}
 			a.synced(t, idB, transport)
 			b.stop(t)
-			a.wait(t, "B disconnect", func(e daemonEvent) bool { return e.Msg == "State changed" && e.State == "Offline" })
+			a.wait(t, "B disconnect", func(e daemonEvent) bool { return e.Msg == "[p2p-service] State changed" && e.State == "Offline" })
 
 			// Remembered endpoints can use either transport after the first session.
 			b = startDaemon(t, binary, dirB, portB, seed)
@@ -245,7 +245,7 @@ func TestTwoProcesses(t *testing.T) {
 }
 
 func checkConsensusProcesses(t *testing.T, binary string) {
-	started := func(e daemonEvent) bool { return e.Msg == "Node started" }
+	started := func(e daemonEvent) bool { return e.Msg == "[daemon] Node started" }
 	standard := startDaemon(t, binary, t.TempDir(), localPort(t), "")
 	standard.wait(t, "default network", started)
 	original := standard.started
@@ -256,11 +256,11 @@ func checkConsensusProcesses(t *testing.T, binary string) {
 			"--test-minimum-block-interval=2", "--test-asr-window=3", "--test-stake-activation-height=12", "--test-stake-lock-blocks=4",
 			"--test-block-reconstruction-timeout-seconds=5", "--test-max-block-size=32768", "--test-max-transactions-per-block=8", "--test-max-recipients-per-transaction=2")
 		p.wait(t, "testnet consensus", func(e daemonEvent) bool {
-			return e.Msg == "Testnet consensus" && e.BaseDifficulty == 2 && e.GrowthInterval == 1
+			return e.Msg == "[daemon] Testnet consensus" && e.BaseDifficulty == 2 && e.GrowthInterval == 1
 		})
 		p.wait(t, "testnet rules", func(e daemonEvent) bool {
 			r := e.Rules
-			return e.Msg == "Testnet rules" && r != nil && r.MinimumBlockInterval == 2 && r.ASRWindow == 3 &&
+			return e.Msg == "[daemon] Testnet rules" && r != nil && r.MinimumBlockInterval == 2 && r.ASRWindow == 3 &&
 				r.StakeActivationHeight == 12 && r.StakeLockBlocks == 4 && r.BlockReconstructionTimeoutSeconds == 5 &&
 				r.MaxBlockSize == 32768 && r.MaxTransactionsPerBlock == 8 && r.MaxRecipientsPerTransaction == 2
 		})
@@ -289,7 +289,7 @@ func checkConsensusProcesses(t *testing.T, binary string) {
 		idB = b.started.PeerID
 		a.synced(t, idB, transport)
 		b.stop(t)
-		a.wait(t, "B disconnect", func(e daemonEvent) bool { return e.Msg == "State changed" && e.State == "Offline" })
+		a.wait(t, "B disconnect", func(e daemonEvent) bool { return e.Msg == "[p2p-service] State changed" && e.State == "Offline" })
 	}
 	a.stop(t)
 }

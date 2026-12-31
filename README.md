@@ -81,7 +81,7 @@ go build -tags testnet -o galbend-testnet ./cmd/galbend
   --p2p-bootstrap /ip4/127.0.0.1/tcp/28444/p2p/PEER_ID_A
 ```
 
-Replace `PAYOUT_ADDRESS` with a Galben address and `PEER_ID_A` with the `peer_id` in the `Node started` message of the first node. [Create or restore a local wallet](#create-or-restore-a-local-wallet) explains how to obtain an address.
+Replace `PAYOUT_ADDRESS` with a Galben address and `PEER_ID_A` with the `peer_id` in the `[daemon] Node started` message of the first node. [Create or restore a local wallet](#create-or-restore-a-local-wallet) explains how to obtain an address.
 
 With the default rules, mining stops producing blocks before height 11, because every later block requires a stake that the daemon does not supply. For a longer test, pass the same `--test-stake-activation-height` value to both nodes.
 
@@ -378,7 +378,7 @@ persisted. Shutdown stops and joins the control session before closing
 the wallet. A watch-only wallet refuses to unlock.
 
 Optionally enable process-local signal controls with
-`--wallet-control-signals`. Wait for the `Wallet control ready` event at
+`--wallet-control-signals`. Wait for the `[daemon] Wallet control ready` event at
 info level before using them, and address the PID of the running daemon:
 
 ```sh
@@ -605,7 +605,7 @@ Only testnet builds register `--test-base-difficulty` (default 10, minimum
 2) and `--test-difficulty-growth-interval` (default 105120 blocks, minimum
 1). Both take unsigned 64-bit integers. Omit either flag to keep its
 compiled default. Check `TestnetConsensus` in `--print-config` or the
-`Testnet consensus` startup event at info level.
+`[daemon] Testnet consensus` startup event at info level.
 
 Use the same values on every peer and repeat them on restart. The database
 records both difficulty values when it is created. Opening the same data
@@ -660,18 +660,57 @@ genesis, ChainID, wire format and transport ceilings unchanged.
 
 Diagnostics go to stderr. Defaults are `--log-level warn`, `--log-format text`,
 all components and no log file. Use `--log-format json` for one object per
-line with a UTC timestamp and component. Levels in increasing detail are
+line with a UTC timestamp and component. Every message starts with the module
+that writes it, which is the name of its repository without `galben-`:
+
+```text
+time=2026-12-31T12:00:13.320Z level=INFO msg="[p2p-service] P2P service started" component=p2p height=0 duration=17ms
+```
+
+Levels in increasing detail are
 `error`, `warn`, `info`, `debug` and `trace`. Info covers startup, identity,
-listeners, height, state transitions, accepted peers and shutdown. Debug
-adds disconnects and retries. Trace also reports each peer's first accepted
+listeners, height, state transitions, accepted peers, bans, reorganizations,
+progress and shutdown. Debug adds each block, transaction, request, dial,
+disconnect and retry. Trace also reports each peer's first accepted
 chain announcement and changes to its height, earliest available height
 or tip. Dependency logs stay at debug or above and omit raw payloads.
+Messages never include paths, network addresses of peers, credentials, keys,
+or the addresses and amounts of a wallet.
+
+Long operations report their progress at info:
+
+| Message | Interval | Main fields |
+| --- | --- | --- |
+| `[p2p-service] Synchronization progress` | 10 s while blocks are missing | `validated_height`, `target_height`, `percent`, `blocks_per_second`, `remaining` |
+| `[p2p-service] Node status` | 1 min | `state`, `height`, `percent`, `accepted_peers`, mempool and memory use |
+| `[daemon] Mining status` | 1 min with `--mining` | `state`, `cause`, `hashes_per_second`, `expected_hashes`, `effort_percent` |
+| `[p2p-transport] Downloading a block` | 10 s for each slow block | `received_bytes`, `total_bytes`, `percent` |
+| `[storage-disk]`: opening, state restoration, indexes, pruning and compaction | 10 s | `done`, `total`, `percent`, `elapsed` |
+| `[ledger]`: replay, branch and activation recovery | 10 s | `done`, `total`, `percent`, `elapsed` |
+| `[wallet]`: history synchronization and address discovery | 10 s | `done`, `total`, `percent`, `elapsed` |
+
+An operation that ends before its interval adds no progress messages.
+`percent` is rounded down, so 100 means complete. The target height is a claim
+of the peers. `effort_percent` compares the attempts since the last mined
+block, or since the worker started, with the average that a block needs, so
+it can exceed 100.
 
 `--log-components` accepts a comma-separated list of exact names without
-spaces. Available names are `daemon`, `p2p`, `discovery`, `sync`, `storage`,
-`gossip`, `p2p-dependency`, `mining` and `wallet`. An empty list selects all.
-State transitions, chain tip changes, sync retries and peer announcements use
-`sync`. Daemon errors remain visible even if the filter excludes `daemon`.
+spaces. An empty list selects all:
+
+| Component | Messages |
+| --- | --- |
+| `daemon` | Life cycle of the process |
+| `node`, `ledger`, `validation`, `mempool`, `rpc` | Module with the same name |
+| `p2p` | `[p2p-service]`, `[p2p-peers]` and `[p2p-transport]` |
+| `sync` | State transitions, chain tip changes, synchronization and peer announcements of `[p2p-service]` |
+| `discovery`, `gossip` | `[p2p-discovery]` and `[p2p-gossip]` |
+| `p2p-dependency` | Diagnostics of libp2p |
+| `storage` | `[storage-disk]` and `[storage-blockfile]` |
+| `mining` | `[mining]`, and the coordinator of this module |
+| `wallet` | `[wallet]`, and the wallet actions of this module |
+
+Daemon errors remain visible even if the filter excludes `daemon`.
 
 ```sh
 ./galbend-testnet --p2p-local-only --log-level trace --log-format json \
@@ -759,8 +798,8 @@ go test -tags testnet -count=1 -v -run '^TestTwoProcesses$' ./cmd/galbend
 
 The test builds the executable and runs separate TCP and QUIC-v1 cases
 with fresh directories and loopback ports. In local-only mode, check the
-`Node started` fields `chain_id`, `genesis` and `tip` and the negotiated
-`transport` in `Transport connected`. Both nodes must accept the other
+`[daemon] Node started` fields `chain_id`, `genesis` and `tip` and the negotiated
+`transport` in `[p2p-service] Transport connected`. Both nodes must accept the other
 PeerID and reach `Synced` at height zero. After B stops, A must report
 `Offline`. The test restarts B, then closes and reopens both nodes,
 checking identities, chain and synchronization each time. Reconnection
@@ -841,6 +880,7 @@ parallelism, capped at 256); it controls the CPU backend only.
 An unavailable requested GPU/device stops the daemon with exit code 1
 and an explicit diagnostic. Logs identify the selected backend.
 Debug logs include cumulative hash attempts and average hashes per second.
+An info summary reports the hash rate and the effort every minute.
 
 The optional OpenCL 1.2 runtime is loaded dynamically on Linux or Windows;
 no GPU dependency is required for CPU. Install a compatible vendor driver

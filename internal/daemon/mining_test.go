@@ -9,11 +9,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"galben.org/daemon/internal/mineripc"
@@ -301,7 +303,7 @@ func TestMiningBuildFailureWarning(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if event["level"] == "WARN" && event["msg"] == "Mining job construction failed" {
+		if event["level"] == "WARN" && event["msg"] == "[daemon] Mining job construction failed" {
 			warnings++
 			if event["component"] != "mining" || event["cause"] != "candidate_build_failed" {
 				t.Fatal("unstable construction warning", event)
@@ -310,5 +312,69 @@ func TestMiningBuildFailureWarning(t *testing.T) {
 	}
 	if warnings != 1 {
 		t.Fatalf("expected one construction warning, got %d", warnings)
+	}
+}
+
+func TestMiningMeter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		m := miningMeter{log: slog.New(slog.NewJSONHandler(&logs, nil)), since: time.Now()}
+		// One of every 256 digests is below this target.
+		var challenge [2925]byte
+		challenge[8], challenge[2861] = 7, 1
+		m.begin(challenge)
+		m.add(64)
+		m.add(128)
+		if m.height != 7 || m.expected != 256 || m.effortPercent() != 50 {
+			t.Fatal(m)
+		}
+		time.Sleep(miningStatusInterval - 1)
+		m.report("")
+		if logs.Len() != 0 {
+			t.Fatal(logs.String())
+		}
+		// The effort continues in the next job, but the summary starts again.
+		m.begin(challenge)
+		m.add(472)
+		time.Sleep(1)
+		m.report("")
+		time.Sleep(miningStatusInterval)
+		m.report("waiting_for_sync")
+		type summary struct {
+			Msg, State, Cause    string
+			Height, Jobs, Hashes uint64
+			Speed                float64 `json:"hashes_per_second"`
+			Expected             uint64  `json:"expected_hashes"`
+			Effort               float64 `json:"effort_percent"`
+		}
+		d := json.NewDecoder(&logs)
+		for _, want := range []summary{
+			{"[daemon] Mining status", "searching", "", 7, 2, 600, 10, 256, 234.38},
+			{"[daemon] Mining status", "waiting", "waiting_for_sync", 7, 0, 0, 0, 256, 234.38},
+		} {
+			var got summary
+			if err := d.Decode(&got); err != nil || got != want {
+				t.Fatal(got, want, err)
+			}
+		}
+	})
+	// No digest is below a zero target.
+	if expectedHashes(make([]byte, 64)) != math.MaxUint64 || expectedHashes(bytes.Repeat([]byte{255}, 64)) != 1 {
+		t.Fatal("expected attempts")
+	}
+}
+
+func TestMinerCause(t *testing.T) {
+	for want, err := range map[string]error{
+		"backend_unavailable":  mineripc.WorkerError(2),
+		"timeout":              context.DeadlineExceeded,
+		"unexpected_exit":      io.ErrUnexpectedEOF,
+		"executable_not_found": &os.PathError{Op: "fork/exec", Path: "private-path", Err: os.ErrNotExist},
+		"protocol_error":       mineripc.ErrOrder,
+		"other":                errors.New("private"),
+	} {
+		if got := minerCause(err); got != want {
+			t.Fatal(got, want)
+		}
 	}
 }

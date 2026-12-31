@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -38,7 +39,7 @@ func readRPCConfiguration(a arguments) (rpc.Credentials, error) {
 }
 
 // startRPC starts the server with the operations of this daemon.
-func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Server, error) {
+func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func(), logger *slog.Logger) (*rpc.Server, error) {
 	timeout := 3 * time.Second
 	if w != nil {
 		// Chain-dependent wallet requests synchronize the full history.
@@ -46,7 +47,7 @@ func startRPC(a arguments, n *node.Node, w *wallet.Wallet, stop func()) (*rpc.Se
 	}
 	return rpc.Start(rpc.Config{
 		Socket: a.modes.rpcSocket, Credentials: a.rpcCredentials, Timeout: timeout, Stop: stop,
-		RequestHandler: rpcRequestHandler(a, n, w),
+		RequestHandler: rpcRequestHandler(a, n, w), Logger: logger,
 	})
 }
 

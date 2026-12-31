@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,7 +123,7 @@ func saveWalletRecovery(path, phrase string) (bool, error) {
 }
 
 // provisionLocalWallet creates a wallet for the network of the running node.
-func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, error) {
+func provisionLocalWallet(n *node.Node, m modeOptions, logger *slog.Logger) (*wallet.Wallet, bool, error) {
 	backend, err := n.WalletBackend()
 	if err != nil {
 		return nil, false, err
@@ -131,7 +132,7 @@ func provisionLocalWallet(n *node.Node, m modeOptions) (*wallet.Wallet, bool, er
 	if err != nil {
 		return nil, false, err
 	}
-	return provisionWallet(m, wallet.Config{Network: tip.Network, Backend: backend}, tip.Height)
+	return provisionWallet(m, wallet.Config{Network: tip.Network, Backend: backend, Logger: logger}, tip.Height)
 }
 
 // provisionWallet runs the selected creation action. The boolean reports

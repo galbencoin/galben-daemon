@@ -45,7 +45,7 @@ func parse(args []string, defaults node.Config, stderr io.Writer) (arguments, *f
 
 	f.StringVar(&a.logLevel, "log-level", a.logLevel, "Diagnostic level: error, warn, info, debug or trace")
 	f.StringVar(&a.logFormat, "log-format", a.logFormat, "Diagnostic format: text or json")
-	f.StringVar(&a.logs.LogComponents, "log-components", "", "Comma-separated components: daemon,p2p,discovery,sync,storage,gossip,p2p-dependency,mining,wallet (empty selects all)")
+	f.StringVar(&a.logs.LogComponents, "log-components", "", "Comma-separated components: daemon,node,p2p,discovery,sync,storage,ledger,validation,mempool,gossip,p2p-dependency,mining,wallet,rpc (empty selects all)")
 	f.StringVar(&a.logs.LogFile, "log-file", "", "Also write diagnostics to this file (disabled by default)")
 	f.Int64Var(&a.logs.LogMaxSizeMiB, "log-max-size-mib", a.logs.LogMaxSizeMiB, "Maximum log file size in MiB")
 	f.IntVar(&a.logs.LogMaxFiles, "log-max-files", a.logs.LogMaxFiles, "Maximum log files including the active file")
