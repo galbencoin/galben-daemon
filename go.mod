@@ -3,9 +3,9 @@ module galben.org/daemon
 go 1.27.4
 
 require (
-	galben.org/node v1.0.2-0.20270101230934-e0b16caec2fa
+	galben.org/node v1.0.2-0.20270101234115-13c57e4e6235
 	galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a
-	galben.org/wallet v1.0.1-0.20270101231226-f4de927dac0c
+	galben.org/wallet v1.0.1-0.20270101234125-fd51ef7eb7ed
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/gofrs/flock v0.13.2
 	github.com/ipfs/go-log/v2 v2.9.2
@@ -29,12 +29,12 @@ require (
 	galben.org/node/internal/monetary v1.0.1-0.20270101014800-dee34fb02609 // indirect
 	galben.org/node/internal/p2p v1.0.1-0.20270101015331-b12f326ff3bf // indirect
 	galben.org/node/internal/p2p/compact v1.0.1-0.20270101015414-14afe2cea3ae // indirect
-	galben.org/node/internal/p2p/discovery v1.0.1-0.20270101212858-8b1a03d9710f // indirect
+	galben.org/node/internal/p2p/discovery v1.0.1-0.20270101234009-47d68cc1fec3 // indirect
 	galben.org/node/internal/p2p/gossip v1.0.1-0.20270101155605-d2569b7614a8 // indirect
 	galben.org/node/internal/p2p/peers v1.0.1-0.20270101155747-d944d20062b1 // indirect
-	galben.org/node/internal/p2p/service v1.0.1-0.20270101221121-8c8b6f92e7c9 // indirect
+	galben.org/node/internal/p2p/service v1.0.1-0.20270101234100-23e0e492be25 // indirect
 	galben.org/node/internal/p2p/sync v1.0.1-0.20270101015447-a9fa0c1b5c39 // indirect
-	galben.org/node/internal/p2p/transport v1.0.1-0.20270101155812-76143b2d4b3a // indirect
+	galben.org/node/internal/p2p/transport v1.0.1-0.20270101234012-da8952715612 // indirect
 	galben.org/node/internal/poas/asr v1.0.1-0.20270101015239-91d5f38a94c1 // indirect
 	galben.org/node/internal/poas/pos v1.0.1-0.20270101015115-afb91a1c3731 // indirect
 	galben.org/node/internal/poas/pow v1.0.1-0.20270101015108-e02e7de79903 // indirect
@@ -122,7 +122,7 @@ require (
 	github.com/pbnjay/memory v0.0.0-20210728143218-7b4eea64cf58 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
-	github.com/pion/ice/v4 v4.4.11 // indirect
+	github.com/pion/ice/v4 v4.4.12 // indirect
 	github.com/pion/interceptor v0.1.54 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.2.2 // indirect
