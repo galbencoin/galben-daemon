@@ -43,3 +43,7 @@ dist
 /.cache/
 /.toolchain/
 /testnet_workspace
+/vendor/
+/.history/
+
+/dist/
