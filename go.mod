@@ -4,8 +4,8 @@ go 1.27.4
 
 require (
 	galben.org/node v1.0.2-0.20270101015945-ece22dedaa35
-	galben.org/rpc v1.0.1-0.20261231231358-5eaf9d09550d
-	galben.org/wallet v1.0.1-0.20261231232147-0f3f1c5bd05e
+	galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a
+	galben.org/wallet v1.0.1-0.20270101020002-370023e14eb0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/gofrs/flock v0.13.2
 	github.com/ipfs/go-log/v2 v2.9.2
