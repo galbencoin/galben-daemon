@@ -812,6 +812,21 @@ so the daemon cannot detect a change on restart. Follow the isolation
 requirements above when changing consensus rules. The flags leave the
 genesis, ChainID, wire format and transport ceilings unchanged.
 
+### Experimental testnet pruning
+
+`--prune-gib` needs at least 5 GiB, and a short test never reaches that size.
+Testnet builds also register `--test-prune-mib` (default 0, disabled), which
+sets the same budget in MiB and has no minimum. The two options are mutually
+exclusive.
+
+```sh
+./galbend-testnet --data-dir ./node-a --p2p-local-only --test-prune-mib 16
+```
+
+It is a local setting, so each peer can use a different value. The active tip and
+genesis always keep their bodies, whatever the budget. `EarliestHeight` in `status`
+shows the first available block. `PruneGiB` stays at 0 there.
+
 ### Diagnostics and rotation
 
 Diagnostics go to stderr. Defaults are `--log-level warn`, `--log-format text`,

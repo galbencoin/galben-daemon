@@ -324,7 +324,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			log.Info("[daemon] Mining block accepted", "job_id", id, "height", meter.height, "block_id", result.BlockID, "status", string(result.Status), "effort_percent", meter.effortPercent())
 			meter.effort = 0
 			if result.RelayError != nil {
-				log.Warn("[daemon] Mining block announcement failed", "block_id", result.BlockID)
+				log.Warn("[daemon] Mining block announcement failed", "block_id", result.BlockID, "cause", result.RelayCause)
 			}
 		case node.MiningInvalidSolution:
 			log.Warn("[daemon] Invalid mining solution rejected", "job_id", id)

@@ -78,3 +78,26 @@ func TestRuleFlags(t *testing.T) {
 		t.Fatal(data)
 	}
 }
+
+func TestPruneMiBFlag(t *testing.T) {
+	testnet := node.CompiledNetwork() == "testnet"
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"--test-prune-mib=8"}, ExitSuccess},
+		{[]string{"--test-prune-mib=8", "--prune-gib=5"}, ExitUsage},
+		{[]string{"--test-prune-mib=-1"}, ExitUsage},
+		{[]string{"--test-prune-mib=8", "--node=false", "--wallet", "--offline"}, ExitUsage},
+	} {
+		var out, stderr bytes.Buffer
+		code := Run(context.Background(), append([]string{"--data-dir=absent", "--print-config"}, tc.args...), &out, &stderr)
+		want := tc.code
+		if !testnet {
+			want = ExitUsage
+		}
+		if code != want || code == ExitSuccess && !strings.Contains(out.String(), `"PruneMiB": 8`) {
+			t.Fatal(tc.args, code, out.String(), stderr.String())
+		}
+	}
+}

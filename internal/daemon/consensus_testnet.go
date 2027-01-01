@@ -30,5 +30,6 @@ func registerConsensus(f *flag.FlagSet, a *arguments) error {
 	f.IntVar(&r.MaxBlockSize, "test-max-block-size", r.MaxBlockSize, "Maximum ordinary block size in bytes")
 	f.IntVar(&r.MaxTransactionsPerBlock, "test-max-transactions-per-block", r.MaxTransactionsPerBlock, "Maximum transactions including rewards and deposits")
 	f.IntVar(&r.MaxRecipientsPerTransaction, "test-max-recipients-per-transaction", r.MaxRecipientsPerTransaction, "Maximum recipients per batch transfer")
+	f.Uint64Var(&a.config.PruneMiB, "test-prune-mib", a.config.PruneMiB, "Historical storage budget in MiB instead of --prune-gib, without its minimum (0 disables it)")
 	return nil
 }
