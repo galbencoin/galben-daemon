@@ -3,9 +3,9 @@ module galben.org/daemon
 go 1.27.4
 
 require (
-	galben.org/node v1.0.2-0.20270101155930-90f8ecf354d7
+	galben.org/node v1.0.2-0.20270101221137-25ae6a7d5a22
 	galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a
-	galben.org/wallet v1.0.1-0.20270101155940-f087be513714
+	galben.org/wallet v1.0.1-0.20270101221147-d7c1eecb741b
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/gofrs/flock v0.13.2
 	github.com/ipfs/go-log/v2 v2.9.2
@@ -29,10 +29,10 @@ require (
 	galben.org/node/internal/monetary v1.0.1-0.20270101014800-dee34fb02609 // indirect
 	galben.org/node/internal/p2p v1.0.1-0.20270101015331-b12f326ff3bf // indirect
 	galben.org/node/internal/p2p/compact v1.0.1-0.20270101015414-14afe2cea3ae // indirect
-	galben.org/node/internal/p2p/discovery v1.0.1-0.20270101155809-7dba7dd0ba9f // indirect
+	galben.org/node/internal/p2p/discovery v1.0.1-0.20270101212858-8b1a03d9710f // indirect
 	galben.org/node/internal/p2p/gossip v1.0.1-0.20270101155605-d2569b7614a8 // indirect
 	galben.org/node/internal/p2p/peers v1.0.1-0.20270101155747-d944d20062b1 // indirect
-	galben.org/node/internal/p2p/service v1.0.1-0.20270101155916-37fcf2dd6858 // indirect
+	galben.org/node/internal/p2p/service v1.0.1-0.20270101221121-8c8b6f92e7c9 // indirect
 	galben.org/node/internal/p2p/sync v1.0.1-0.20270101015447-a9fa0c1b5c39 // indirect
 	galben.org/node/internal/p2p/transport v1.0.1-0.20270101155812-76143b2d4b3a // indirect
 	galben.org/node/internal/poas/asr v1.0.1-0.20270101015239-91d5f38a94c1 // indirect
