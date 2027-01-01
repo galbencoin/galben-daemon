@@ -2,8 +2,8 @@ filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5 h1:JA0fFr+kxpqTdxR9LOBiTW
 filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5/go.mod h1:OjOXDNlClLblvXdwgFFOQFJEocLhhtai8vGLy0JCZlI=
 filippo.io/keygen v1.0.0 h1:u0/Fhxlgz3uPv+XxhfgTq3BJt5VesIPM5ue/OuG7qjQ=
 filippo.io/keygen v1.0.0/go.mod h1:9nnw1SlYHYuPSo/3wjQzNjSbeHlq2NsKo5iEtfJPWP0=
-galben.org/node v1.0.2-0.20270101221137-25ae6a7d5a22 h1:OIicneu1Zg8WVNPsNoTcGOpVSY4v6wmn0IicTfe5S1g=
-galben.org/node v1.0.2-0.20270101221137-25ae6a7d5a22/go.mod h1:kX/HI0RM6mwEhg0+UDeDTWcHqYyYI3Z0CkXhBMJpN74=
+galben.org/node v1.0.2-0.20270101230934-e0b16caec2fa h1:S2vCNXXAHCvr/TK8/LZsK8ZbfkpJff1MnBr7lj8Zp3c=
+galben.org/node v1.0.2-0.20270101230934-e0b16caec2fa/go.mod h1:kX/HI0RM6mwEhg0+UDeDTWcHqYyYI3Z0CkXhBMJpN74=
 galben.org/node/internal/block v1.0.1-0.20270101015313-cbb207772e9b h1:gvpp46VSd3sf2MkXYWd9uf4YcHRo48PBdXQuvJ29/GE=
 galben.org/node/internal/block v1.0.1-0.20270101015313-cbb207772e9b/go.mod h1:BaM2OVP9PuOl3HYIZbuOl1kjCDSvjxylj6gCvjCbqk0=
 galben.org/node/internal/chain v1.0.1-0.20270101015159-5df84777b3e8 h1:o0H7VsNraH4J3LKB+Vh5Z/QA+O3PwWWNKni1PK1sx9w=
@@ -64,8 +64,8 @@ galben.org/node/internal/validation v1.0.1-0.20270101015511-dd2eadf3b04b h1:z6y4
 galben.org/node/internal/validation v1.0.1-0.20270101015511-dd2eadf3b04b/go.mod h1:7gYBMpTerB7nrX3aKxUnoLDFhtQUQ7SsiJJmUauM45U=
 galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a h1:HyjZMbokgvkLAptgiS+jGXbqTs+1uoB9gU0jH6LWMoY=
 galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a/go.mod h1:YfzlRL+ckR3hN/PTGi4OxfWoe7Bpi16SCQIcixrRVHk=
-galben.org/wallet v1.0.1-0.20270101221147-d7c1eecb741b h1:lnF8UBHnEeJptpBz8RiCJ3AvKuKQvSHZgb6UwyVwvOM=
-galben.org/wallet v1.0.1-0.20270101221147-d7c1eecb741b/go.mod h1:YCM5I07L5e/IJSIHcPU0fop8TrKZ1K9VODn+oKEtgsg=
+galben.org/wallet v1.0.1-0.20270101231226-f4de927dac0c h1:GpIYstks2bG/rT2IsltpddiWj6+6+oyr12jxRWrM6gg=
+galben.org/wallet v1.0.1-0.20270101231226-f4de927dac0c/go.mod h1:srlo8x6O0F8EkyatiLtT45AQcADSjdKwnhNX7P7gNQ8=
 github.com/DataDog/zstd v1.5.7 h1:ybO8RBeh29qrxIhCA9E8gKY6xfONU9T6G6aP9DTKfLE=
 github.com/DataDog/zstd v1.5.7/go.mod h1:g4AWEaM3yOg3HYfnJ3YIawPnVdXJh9QME85blwSAmyw=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=

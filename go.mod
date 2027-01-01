@@ -3,9 +3,9 @@ module galben.org/daemon
 go 1.27.4
 
 require (
-	galben.org/node v1.0.2-0.20270101221137-25ae6a7d5a22
+	galben.org/node v1.0.2-0.20270101230934-e0b16caec2fa
 	galben.org/rpc v1.0.1-0.20270101115212-0a6ea16fb76a
-	galben.org/wallet v1.0.1-0.20270101221147-d7c1eecb741b
+	galben.org/wallet v1.0.1-0.20270101231226-f4de927dac0c
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/gofrs/flock v0.13.2
 	github.com/ipfs/go-log/v2 v2.9.2
