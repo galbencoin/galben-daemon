@@ -388,8 +388,20 @@ func runNode(ctx context.Context, a arguments, logger *slog.Logger, stdout io.Wr
 			log.Error("[daemon] Resolve miner executable failed", "code", "miner_unavailable")
 			code = ExitOperational
 		} else if err := runMining(ctx, source, path, a.modes.minerBackend, a.modes.minerThreads, a.modes.minerDevice, logger); err != nil {
-			log.Error("[daemon] Mining stopped after worker failures", "code", "miner_failed")
-			code = ExitOperational
+			if a.modes.rpcAuto {
+				// An interface is using the node and the wallet. It shows the
+				// failure, and the rest continues until the shutdown. This is
+				// not an ERROR, because the last one explains the exit.
+				log.Warn("[daemon] Mining stopped after worker failures", "code", "miner_failed")
+				if wallets != nil {
+					wallets.endMining()
+				}
+				service.failMining("miner_failed")
+				<-ctx.Done()
+			} else {
+				log.Error("[daemon] Mining stopped after worker failures", "code", "miner_failed")
+				code = ExitOperational
+			}
 		}
 	} else if code == ExitSuccess && !a.modes.Mining && (!a.modes.Wallet || a.modes.walletAction == "open") {
 		// Without mining, wait for the shutdown.

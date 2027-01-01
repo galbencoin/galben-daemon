@@ -137,7 +137,7 @@ func coordinateMining(ctx context.Context, source miningSource, start workerFact
 		// The user asked for a backend that does not exist here. Retrying is
 		// useless.
 		if errors.Is(err, mineripc.WorkerError(2)) {
-			workerLog.Error("[daemon] Requested miner backend or device unavailable")
+			workerLog.Warn("[daemon] Requested miner backend or device unavailable")
 			return err
 		}
 		workerLog.Warn("[daemon] Miner worker failed", "attempt", attempt, "attempts", miningAttempts, "cause", minerCause(err))
@@ -179,6 +179,12 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 	observe := func(string) {}
 	if o, ok := source.(interface{ Observe(string) }); ok {
 		observe = o.Observe
+	}
+	// Publish the speed of the search too.
+	var speed miningSpeed
+	observeSpeed := func(float64) {}
+	if o, ok := source.(interface{ ObserveSpeed(float64) }); ok {
+		observeSpeed = o.ObserveSpeed
 	}
 	// Log each reason for waiting only once. The user must act if the deposit is
 	// missing, so that one is more visible.
@@ -272,6 +278,7 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 			}
 			job = next
 			meter.begin(challenge)
+			speed.begin(time.Now())
 			if failures != 0 {
 				log.Info("[daemon] Mining job construction recovered", "cause", failedCause, "failures", failures)
 				failedCause, failures = "", 0
@@ -296,6 +303,9 @@ func mineSession(ctx context.Context, source miningSource, worker miningWorker, 
 		}
 		if event.Nonce == nil {
 			meter.add(event.Hashes)
+			if value, ok := speed.add(event.Hashes, time.Now()); ok {
+				observeSpeed(value)
+			}
 			log.Debug("[daemon] Mining progress", "job_id", id, "hashes", event.Hashes, "hashes_per_second", float64(event.Hashes)/time.Since(started).Seconds(), "effort_percent", meter.effortPercent())
 			continue
 		}

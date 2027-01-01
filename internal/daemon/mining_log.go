@@ -71,6 +71,41 @@ func (m *miningMeter) report(cause string) {
 	m.jobs, m.hashes, m.since = 0, 0, time.Now()
 }
 
+// speedWindow is the time of search that the published speed covers.
+const speedWindow = 10 * time.Second
+
+// miningSpeed measures how fast the worker searches. The time without a job does
+// not count, so the value does not fall while mining waits for the next block.
+type miningSpeed struct {
+	last   time.Time // previous report of the current job
+	job    uint64    // attempts already counted for the current job
+	hashes float64
+	busy   time.Duration
+}
+
+// begin starts to measure a new job.
+func (m *miningSpeed) begin(now time.Time) { m.last, m.job = now, 0 }
+
+// add counts the cumulative attempts of the current job and returns the speed in
+// attempts per second. It returns false while there is less than one second.
+func (m *miningSpeed) add(hashes uint64, now time.Time) (float64, bool) {
+	if hashes < m.job {
+		return 0, false
+	}
+	m.hashes += float64(hashes - m.job)
+	m.busy += now.Sub(m.last)
+	m.last, m.job = now, hashes
+	if m.busy < time.Second {
+		return 0, false
+	}
+	speed := math.Round(m.hashes / m.busy.Seconds())
+	// Forget half of the window each time, so that the value follows a change.
+	if m.busy >= speedWindow {
+		m.hashes, m.busy = m.hashes/2, m.busy/2
+	}
+	return speed, true
+}
+
 // expectedHashes returns the average number of attempts to find a digest below
 // the target. Digest and target have the same size.
 func expectedHashes(target []byte) uint64 {

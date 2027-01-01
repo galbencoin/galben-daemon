@@ -364,6 +364,49 @@ func TestMiningMeter(t *testing.T) {
 	}
 }
 
+func TestMiningSpeed(t *testing.T) {
+	var m miningSpeed
+	now := time.Now()
+	m.begin(now)
+	if _, ok := m.add(500, now.Add(500*time.Millisecond)); ok {
+		t.Fatal("speed published too early")
+	}
+	if v, ok := m.add(1000, now.Add(time.Second)); !ok || v != 1000 {
+		t.Fatal(v, ok)
+	}
+	// The wait before the next job does not count.
+	now = now.Add(time.Minute)
+	m.begin(now)
+	if v, ok := m.add(1000, now.Add(time.Second)); !ok || v != 1000 {
+		t.Fatal(v, ok)
+	}
+	// A new speed replaces the old one in a few windows.
+	for i := 1; i <= 60; i++ {
+		now = now.Add(time.Second)
+		v, _ := m.add(1000+uint64(i)*3000, now.Add(time.Second))
+		if i == 60 && (v < 2900 || v > 3000) {
+			t.Fatal(v)
+		}
+	}
+}
+
+func TestMiningStatus(t *testing.T) {
+	s := newLocalService(arguments{}, slog.New(slog.DiscardHandler))
+	s.observeSpeed(5)
+	if r := s.miningStatus(); r.Enabled || r.HashesPerSecond != nil {
+		t.Fatal(r)
+	}
+	s.arguments.modes.Mining = true
+	s.observeMining(stakeWalletLocked)
+	if r := s.miningStatus(); !r.Enabled || r.Waiting != stakeWalletLocked || *r.HashesPerSecond != 5 || r.Error != "" {
+		t.Fatal(r)
+	}
+	s.failMining("miner_failed")
+	if r := s.miningStatus(); r.Error != "miner_failed" || r.Waiting != "" || r.HashesPerSecond != nil {
+		t.Fatal(r)
+	}
+}
+
 func TestMinerCause(t *testing.T) {
 	for want, err := range map[string]error{
 		"backend_unavailable":  mineripc.WorkerError(2),

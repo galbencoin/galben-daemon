@@ -1114,6 +1114,9 @@ While there is no deposit, mining waits. `mining.status` shows the reason in
 | `stake_wallet_locked` | Call `wallet.unlock_staking` |
 | `stake_insufficient_funds` | Send funds to the source address, or choose another one |
 
+It also shows the speed in `HashesPerSecond`, as an average of the last seconds of
+search. The time without a job does not count.
+
 For a longer experiment without deposits, raise
 `--test-stake-activation-height` on every peer.
 
@@ -1149,7 +1152,9 @@ The coordinator checks the node state every 200 ms while it waits.
 An explicit unavailable backend/device error is fatal without retries. Other
 worker startup, protocol or proof failures allow at most three launches
 per daemon run, with one- and two-second retry delays. Exhaustion closes
-the node and returns exit code 1. In auto mode without a device, a startup
+the node and returns exit code 1. With `--rpc-auto` only the mining ends:
+the node and the wallet continue, and `mining.status` returns the failure
+in `Error` until the daemon restarts. In auto mode without a device, a startup
 timeout or unexpected exit selects CPU for the following launches, and so
 does a second launch lost while mining with a GPU. A WARN reports the
 change, which lasts until the daemon restarts. An explicit `gpu` backend or

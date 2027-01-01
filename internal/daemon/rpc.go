@@ -77,10 +77,14 @@ type statusResult struct {
 }
 
 // miningStatusResult is the result of mining.status. Waiting is the reason why
-// there is no job, and it is empty while the miner works.
+// there is no job, and it is empty while the miner works. HashesPerSecond is the
+// last speed, absent until it is known. Error is the code of a failure that ended
+// the mining until the next start.
 type miningStatusResult struct {
-	Enabled bool
-	Waiting string `json:",omitempty"`
+	Enabled         bool
+	Waiting         string   `json:",omitempty"`
+	HashesPerSecond *float64 `json:",omitempty"`
+	Error           string   `json:",omitempty"`
 }
 
 // localService connects the RPC methods with the node and the wallets. It exists
@@ -91,6 +95,8 @@ type localService struct {
 	startup   atomic.Pointer[startupView]
 	running   atomic.Pointer[runningNode]
 	waiting   atomic.Pointer[string]
+	speed     atomic.Pointer[float64]
+	failure   atomic.Pointer[string]
 }
 
 // runningNode contains what is available after the opening. The wallets are nil
@@ -124,6 +130,29 @@ func (s *localService) open(n *node.Node, wallets *walletManager) {
 
 // observeMining records why the miner waits, or an empty text if it works.
 func (s *localService) observeMining(cause string) { s.waiting.Store(&cause) }
+
+// observeSpeed records the last speed of the miner.
+func (s *localService) observeSpeed(speed float64) { s.speed.Store(&speed) }
+
+// failMining records that the mining has ended while the node continues.
+func (s *localService) failMining(code string) { s.failure.Store(&code) }
+
+// miningStatus describes the mining.
+func (s *localService) miningStatus() miningStatusResult {
+	result := miningStatusResult{Enabled: s.arguments.modes.Mining}
+	if !result.Enabled {
+		return result
+	}
+	if code := s.failure.Load(); code != nil {
+		result.Error = *code
+		return result
+	}
+	result.HashesPerSecond = s.speed.Load()
+	if cause := s.waiting.Load(); cause != nil {
+		result.Waiting = *cause
+	}
+	return result
+}
 
 // rpcRequestHandler answers the requests about a node that is already open, with
 // a wallet that the daemon opened. A nil wallet disables its methods.
@@ -166,11 +195,7 @@ func (s *localService) handle(ctx context.Context, req rpc.Request) (any, error)
 	}
 	switch req.Method {
 	case rpc.MethodMiningStatus:
-		result := miningStatusResult{Enabled: s.arguments.modes.Mining}
-		if cause := s.waiting.Load(); cause != nil && result.Enabled {
-			result.Waiting = *cause
-		}
-		return result, nil
+		return s.miningStatus(), nil
 	case rpc.MethodGenesisStatus:
 		return genesisStatus(ctx, r.node)
 	}

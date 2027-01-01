@@ -514,7 +514,7 @@ func TestStakingSource(t *testing.T) {
 	m.fails(rpc.CodeInvalidAddress, rpc.MethodWalletUnlockStaking, rpc.Params{Password: unlock.Password, Seconds: unlock.Seconds, Address: &other})
 	var r walletStatusResult
 	m.call(rpc.MethodWalletUnlockStaking, unlock, &r)
-	if r.Mode != "unlocked" || !r.Staking {
+	if r.Mode != "unlocked" || !r.Staking || r.StakingSeconds == nil || *r.StakingSeconds > *unlock.Seconds {
 		t.Fatal(r)
 	}
 	if _, err := source.Build(); err != nil {
@@ -550,8 +550,9 @@ func TestStakingSource(t *testing.T) {
 	if err != nil || job.Refresh() {
 		t.Fatal("job not ready", err)
 	}
+	r = walletStatusResult{}
 	m.call(rpc.MethodWalletLockStaking, rpc.Params{}, &r)
-	if r.Mode != "unlocked" || r.Staking || !job.Refresh() {
+	if r.Mode != "unlocked" || r.Staking || r.StakingSeconds != nil || !job.Refresh() {
 		t.Fatal(r)
 	}
 	waits(stakeWalletLocked)

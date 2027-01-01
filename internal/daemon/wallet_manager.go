@@ -126,6 +126,14 @@ func (m *walletManager) release(s *activeWallet) error {
 	return nil
 }
 
+// endMining ends the staking session, because no miner can use it anymore.
+func (m *walletManager) endMining() {
+	m.mining.Store(nil)
+	if s := m.current.Load(); s != nil {
+		s.LockStaking()
+	}
+}
+
 // close closes the wallet in use, if there is one. No request can be active.
 func (m *walletManager) close() error {
 	if s := m.current.Swap(nil); s != nil {
@@ -345,11 +353,13 @@ func (m *walletManager) run(ctx context.Context, req rpc.Request, s *activeWalle
 }
 
 // walletStatusResult is the result of wallet.status, and of the operations that
-// change it. Staking reports a staking session, which a full one hides in Mode.
+// change it. Staking reports a staking session, which a full one hides in Mode, and
+// StakingSeconds the time that it has left.
 type walletStatusResult struct {
 	Enabled, Managed                                  bool
 	Name, Mode                                        string
 	Staking                                           bool
+	StakingSeconds                                    *uint64 `json:",omitempty"`
 	HistoryHeight                                     uint64
 	HistoryCurrent, HistoryComplete, DiscoveryPending bool
 	Withdrawal                                        *withdrawalView
@@ -364,7 +374,11 @@ func (m *walletManager) status(s *activeWallet) walletStatusResult {
 	h := s.HistoryStatus()
 	r.Name, r.Mode, r.Withdrawal = s.name, walletMode(s.Mode()), s.withdrawal.Load()
 	r.HistoryHeight, r.HistoryCurrent, r.HistoryComplete, r.DiscoveryPending = h.Height, h.Current, h.Complete, h.DiscoveryPending
-	_, r.Staking = s.Staking()
+	until, staking := s.Staking()
+	if r.Staking = staking; staking {
+		seconds := uint64(max(time.Until(until), 0) / time.Second)
+		r.StakingSeconds = &seconds
+	}
 	return r
 }
 

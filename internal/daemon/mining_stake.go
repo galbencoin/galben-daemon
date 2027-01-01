@@ -67,6 +67,9 @@ type stakingSource struct {
 // Observe publishes the reason of a pause.
 func (s *stakingSource) Observe(cause string) { s.service.observeMining(cause) }
 
+// ObserveSpeed publishes the speed of the search.
+func (s *stakingSource) ObserveSpeed(speed float64) { s.service.observeSpeed(speed) }
+
 // Build adds the deposit that the next block needs.
 func (s *stakingSource) Build() (miningJob, error) {
 	required, err := s.Stake()
@@ -158,6 +161,12 @@ func (m *walletManager) unlockStaking(p *rpc.Params, s *activeWallet) (any, erro
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The mining can end during the unlock, which would open a session that
+	// endMining does not see.
+	if m.mining.Load() == nil {
+		s.LockStaking()
+		return nil, rpc.ErrUnavailable
 	}
 	s.stakeSource.Store(p.Address)
 	m.log.Info("[daemon] Wallet unlocked for staking", "seconds", *p.Seconds)
