@@ -1355,6 +1355,52 @@ GALBEN_TEST_MINER_PATH=/absolute/path/galben-miner \
   go test -tags testnet -count=1 -v -run '^TestRust' ./internal/...
 ```
 
+## Start a p2p node with docker
+
+mainnet
+
+```bash
+docker run -d \
+  --name galben-mainnet \
+  --restart unless-stopped \
+  -p 28444:28444/tcp \
+  -p 28444:28444/udp \
+  --mount type=bind,src="$(pwd)/galbend",dst=/usr/local/bin/galbend,readonly \
+  --mount type=bind,src=/var/lib/galben,dst=/var/lib/galben \
+  debian:13-slim \
+  /usr/local/bin/galbend \
+    --data-dir /var/lib/galben \
+    --node=true \
+    --wallet=false \
+    --mining=false \
+    --rpc=false \
+    --p2p-port 28444 \
+    --prune-gib 5 \
+    --log-level info
+```
+
+testnet
+
+```bash
+docker run -d \
+  --name galben-testnet \
+  --restart unless-stopped \
+  -p 28445:28445/tcp \
+  -p 28445:28445/udp \
+  --mount type=bind,src="$(pwd)/galbend-testnet",dst=/usr/local/bin/galbend-testnet,readonly \
+  --mount type=bind,src=/var/lib/galben,dst=/var/lib/galben \
+  debian:13-slim \
+  /usr/local/bin/galbend-testnet \
+    --data-dir /var/lib/galben \
+    --node=true \
+    --wallet=false \
+    --mining=false \
+    --rpc=false \
+    --p2p-port 28445 \
+    --prune-gib 5 \
+    --log-level info
+```
+
 ## License
 
 Released into the public domain under the Unlicense. See [LICENSE](LICENSE) for details.
